@@ -144,7 +144,7 @@ git tag archive/sync-vX.Y.Z sync/vX.Y.Z
 git branch -d sync/vX.Y.Z
 ```
 
-删之前先确认它确实可以删——它身上不该有 `dev` 没有的东西：
+删之前先确认它确实可以删——它身上不该有 `dev` 没有的东西。最快的判断：`git merge-base --is-ancestor sync/vX.Y.Z dev`，成功就说明已经完整合进 `dev`，可以删（这时别再看下面的 stat：`dev` 后来改过的行也会显示成**新增**，哪怕分支早已合入）。失败的话再比树：
 
 ```
 git diff dev sync/vX.Y.Z --stat    # 应该全是删除行（dev 更多），没有新增

@@ -144,7 +144,7 @@ git tag archive/sync-vX.Y.Z sync/vX.Y.Z
 git branch -d sync/vX.Y.Z
 ```
 
-Confirm it is safe to delete first — the branch should carry nothing `dev` lacks:
+Confirm it is safe to delete first — the branch should carry nothing `dev` lacks. Quickest check: `git merge-base --is-ancestor sync/vX.Y.Z dev` — if it succeeds, the branch is fully merged and safe to delete (do not read the stat below then: lines `dev` edited later show up as *additions* even for a merged branch). If it fails, compare trees:
 
 ```
 git diff dev sync/vX.Y.Z --stat    # every line should be a deletion (dev has MORE), no additions

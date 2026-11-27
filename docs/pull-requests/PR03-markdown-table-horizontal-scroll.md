@@ -1,6 +1,6 @@
 # PR03: Wide markdown tables compress instead of scrolling
 
-**Status:** Won't submit — maintainer decided not to spend upstream review attention on it (2026-08-21). Kept for the verification work; the fork carries the fix either way (customization #21).
+**Status:** Won't submit — maintainer decided not to spend upstream review attention on it (2026-08-21). Kept for the verification work. Superseded: upstream fixed the same problem itself in #1825 (v1.37.10), and the fork retired customization #21 and took upstream's version in that sync.
 **Type:** would have been a PR
 **Target:** `siteboon/claudecodeui`
 **Found:** 2026-08-21, while syncing this fork to v1.37.2 — v1.37.2's table restyle collided with this fork's existing fix, which is what surfaced it
@@ -127,7 +127,7 @@ The v1.37.2 restyle (rounded wrapper, borderless cells, `my-0`) is untouched; th
 - Duplicate-checked across 7 phrasings on both issues and PRs; the two near-misses (#796/#859) are the code editor, not markdown.
 - The failure mechanism is stated as CSS spec behavior and explicitly labelled as such rather than as a measurement; the code citations are exact against `677b7ba`.
 - `CONTRIBUTING.md` invites direct PRs for bug fixes. This is CSS-only, additive, and preserves v1.37.2's fresh restyle rather than reverting any of it — so it shouldn't read as re-litigating a design decision the maintainer just made.
-- Related fork state: this is fork customization #21. If upstream takes it, that entry gets retired.
+- Related fork state: this was fork customization #21, retired in v1.37.10 when upstream fixed it in #1825.
 
 ## Decision (2026-08-21)
 
