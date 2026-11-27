@@ -24,7 +24,7 @@ export const CHAT_FONT_LEVELS = ['small', 'medium', 'large', 'xlarge'] as const;
 
 export type ChatFontLevel = (typeof CHAT_FONT_LEVELS)[number];
 
-export const CHAT_WIDTH_LEVELS = ['standard', 'wide', 'wider', 'full'] as const;
+export const CHAT_WIDTH_LEVELS = ['standard', 'full'] as const;
 
 export type ChatWidthLevel = (typeof CHAT_WIDTH_LEVELS)[number];
 
@@ -94,21 +94,19 @@ const CHAT_FONT_CLASSES: Record<ChatFontLevel, ChatFontClasses> = {
 };
 
 /**
- * `column` is read by the message list, the composer and the queued-message
- * card — they have to agree, or the composer stops lining up with the messages
- * above.
+ * `column` is read by the message list, the composer and the queued/steered
+ * message cards — they have to agree, or the composer stops lining up with the
+ * messages above. `standard` is upstream's own `chat-content-width` (80% of the
+ * pane on every screen size, phones included — see `src/index.css`), so an
+ * untouched install matches upstream; `full` drops the cap.
  *
  * `bubble` caps the user's own messages, which stay narrower than the column so
  * a short message doesn't stretch across it. Only the widest breakpoint follows
- * the level: below `xl` the column hasn't reached its own cap yet, so the
- * existing `sm:max-w-[85%] md:max-w-md lg:max-w-lg` ladder still describes it
- * better than a percentage would. Each value is ~66% of that level's column,
- * which is what `xl:max-w-xl` already was at the standard width.
+ * the level; below `xl` the existing `sm:max-w-[85%] md:max-w-md lg:max-w-lg`
+ * ladder applies at both levels.
  */
 const CHAT_WIDTH_CLASSES: Record<ChatWidthLevel, ChatWidthClasses> = {
-  standard: { column: 'max-w-[54.25rem]', bubble: 'xl:max-w-xl' },
-  wide: { column: 'max-w-[64rem]', bubble: 'xl:max-w-[42rem]' },
-  wider: { column: 'max-w-[76rem]', bubble: 'xl:max-w-[50rem]' },
+  standard: { column: 'chat-content-width', bubble: 'xl:max-w-xl' },
   full: { column: 'max-w-none', bubble: 'xl:max-w-[66%]' },
 };
 

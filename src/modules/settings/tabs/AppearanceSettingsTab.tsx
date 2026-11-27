@@ -212,7 +212,7 @@ export default function AppearanceSettingsTab({
             label={t('appearanceSettings.chatWidth.label', 'Content width')}
             description={t(
               'appearanceSettings.chatWidth.description',
-              'How wide the message column runs on a large screen. No effect on narrow screens, which are already narrower than every level.',
+              'How wide the message column runs. Standard follows the pane (80% of its width, on phones too); Full uses the whole width.',
             )}
           >
             <select
@@ -221,8 +221,6 @@ export default function AppearanceSettingsTab({
               className="w-full touch-manipulation rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-primary focus:ring-1 focus:ring-primary sm:w-36"
             >
               <option value="standard">{t('appearanceSettings.chatWidth.standard', 'Standard')}</option>
-              <option value="wide">{t('appearanceSettings.chatWidth.wide', 'Wide')}</option>
-              <option value="wider">{t('appearanceSettings.chatWidth.wider', 'Wider')}</option>
               <option value="full">{t('appearanceSettings.chatWidth.full', 'Full')}</option>
             </select>
           </SettingsRow>

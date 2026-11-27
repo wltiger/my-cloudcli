@@ -26,8 +26,6 @@ export default function QuickSettingsChatWidthRow() {
         className="w-auto min-w-[120px] max-w-[160px] rounded-lg border border-input bg-card p-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
       >
         <option value="standard">{t('appearanceSettings.chatWidth.standard', 'Standard')}</option>
-        <option value="wide">{t('appearanceSettings.chatWidth.wide', 'Wide')}</option>
-        <option value="wider">{t('appearanceSettings.chatWidth.wider', 'Wider')}</option>
         <option value="full">{t('appearanceSettings.chatWidth.full', 'Full')}</option>
       </select>
     </div>
