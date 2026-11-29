@@ -458,6 +458,8 @@ Anchor 规则是**第三条**具体规则，而且它跟同一个 provider 上�
 > - 拒绝现在不只在任务追踪器里有任务时触发：认领失败、而该会话仍登记为挂起（`hasHeldTurn`）时也拒绝。这样，为上一个回合的 cron、或者还没有 Stop 钩子报告的后台启动而挂住的进程，不会再被不问就关掉。因此 `claude-turn-compatibility.test.ts` 里那些「需要新进程」的用例改成了预期被拒。拒绝文案只写原因，选项由客户端给。
 > - 认领到了却推不进去（CLI 拒绝热切换设置，或者中途输入流关了）也会拒绝：认领时已经把句柄从登记表里拿掉了，但进程可能还挂着后台工作。已知缺口（已记 backlog）：这个句柄不会被重新登记，所以之后的发送都会被拒，直到后台工作结束。
 
+> **⚠️ v1.37.11 更新（2026-11-29）：强制的 'default' 永远不和"没传模式"共用一个进程。** 官方 #1863 让 Agent API 的运行可以强制 `'default'`（`enforcePermissionMode`），`mapCliOptionsToSDK` 现在会把它作为人工审批传给 SDK；而聊天回合的 `'default'` 仍然不传，由用户的 `permissions.defaultMode`（可能是 bypass）生效。`readHotTurnSettings` 把两者都读成 `'default'`，`adopt` 看不出变化，于是强制 default 的回合可能跑进一个跳过审批的挂起进程。现在 `buildTurnSettingsFingerprint` 多带一个 `explicitDefaultMode`，两者不会共用进程（测试：`server/modules/providers/tests/claude-turn-reuse-permission.test.ts`）。指纹那里冲突时，保留这个字段。
+
 ## 30. Claude 的"要不要挂住进程"读三个信号——官方的任务追踪器、官方自己的工具清单、以及 fork 的 Stop 钩子快照
 
 **涉及文件：** *fork 自有：* `server/modules/providers/list/claude/claude-background-work.ts`（快照源，`createBackgroundWorkSnapshot`）、`server/modules/providers/tests/claude-subagent-survival.test.ts`（这一条和第 29 条合在一起的集成测试）。*fork 自有、但自 v1.37.4 起是 **add/add**：* `server/modules/providers/tests/claude-background-work.test.ts`——官方的 `557109a2` 也新增了自己的一份（覆盖 tracker 和 `startsBackgroundWork`），所以两份是手工调和的，不是自动合并的。下次同步**不要**整份取官方的：fork 的快照用例（包括 `stopped` 通知剔除、cron 保持挂起）就在同一个文件里。*官方自有（只做增量调用）：* `server/modules/providers/list/claude/claude-runtime.provider.ts`——每次运行构造一份快照源，把它的 `buildHooks()` 展开进 `sdkOptions.hooks`，把每条 SDK 原始消息喂给 `observe()`，并让它的读数参与 `result` 分支和早释放分支里的挂起判断。

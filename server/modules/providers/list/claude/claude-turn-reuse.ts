@@ -155,8 +155,9 @@ function describeToolRules(settings: HotTurnSettings): string {
  * chosen model's catalog entry, the endpoint environment already resolved.
  *
  * What is deliberately *not* here:
- * - The model, permission mode, tool lists and MCP servers, which a live query
- *   adopts through {@link HotTurnSettings}.
+ * - The model, permission mode (all but whether a 'default' was explicit),
+ *   tool lists and MCP servers, which a live query adopts through
+ *   {@link HotTurnSettings}.
  * - The provider-native session id. It only feeds the SDK's `resume` option,
  *   and a turn pushed into a live process continues that process's own
  *   conversation — there is nothing to resume. Including it would block reuse
@@ -202,6 +203,12 @@ export function buildTurnSettingsFingerprint(sdkOptions: AnyRecord = {}): string
     systemPrompt: typeof sdkOptions.systemPrompt === 'string'
       ? createHash('sha256').update(sdkOptions.systemPrompt).digest('hex')
       : sdkOptions.systemPrompt ?? null,
+    // A mode left off defers to the user's `permissions.defaultMode`, which can
+    // be a bypass; an explicit 'default' (the Agent API's enforced mode) means
+    // manual approval. Both read as 'default' in HotTurnSettings, and a live
+    // process cannot be told "go back to whatever the settings say", so the two
+    // must never share a process.
+    explicitDefaultMode: sdkOptions.permissionMode === 'default',
   });
 }
 
@@ -229,7 +236,9 @@ export function readHotTurnSettings(sdkOptions: AnyRecord = {}): HotTurnSettings
   return {
     model: typeof sdkOptions.model === 'string' ? sdkOptions.model : null,
     // The SDK's default when the option is left off, spelled out so two turns
-    // that mean the same thing compare equal.
+    // that mean the same thing compare equal. An explicit 'default' reads the
+    // same here; the fingerprint keeps it from sharing a process with a mode
+    // left off (see `explicitDefaultMode` in buildTurnSettingsFingerprint).
     permissionMode: typeof sdkOptions.permissionMode === 'string' ? sdkOptions.permissionMode : 'default',
     allowedTools: readStringList(sdkOptions.allowedTools),
     disallowedTools: readStringList(sdkOptions.disallowedTools),
