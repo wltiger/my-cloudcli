@@ -9,7 +9,9 @@
     "copied": "Message copied",
     "selectFormat": "Select copy format",
     "copyAsMarkdown": "Copy as markdown",
-    "copyAsText": "Copy as text"
+    "copyAsText": "Copy as text",
+    "markdownShort": "MD",
+    "textShort": "TXT"
   },
   "fullscreen": {
     "expand": "Fullscreen",
@@ -253,6 +255,15 @@
       "filesNotReverted": "files the agent already changed are not reverted",
       "filesReverted": "tracked files will be rolled back to their state at that message too",
       "cancel": "Cancel"
+    },
+    "commands": {
+      "help": "Show help documentation for Claude Code",
+      "models": "View available models for the current provider",
+      "clear": "Clear this session's context and keep its history",
+      "cost": "Display token usage information",
+      "memory": "Open CLAUDE.md memory file for editing",
+      "config": "Open settings and configuration",
+      "status": "Show system status and version information"
     }
   },
   "providerSelection": {

@@ -97,8 +97,9 @@ const CHAT_FONT_CLASSES: Record<ChatFontLevel, ChatFontClasses> = {
  * `column` is read by the message list, the composer and the queued/steered
  * message cards — they have to agree, or the composer stops lining up with the
  * messages above. `standard` is upstream's own `chat-content-width` (80% of the
- * pane on every screen size, phones included — see `src/index.css`), so an
- * untouched install matches upstream; `full` drops the cap.
+ * pane but never below 54.25rem, and the full width on phones and narrow panes
+ * — see `src/index.css`), so an untouched install matches upstream; `full`
+ * drops the cap.
  *
  * `bubble` caps the user's own messages, which stay narrower than the column so
  * a short message doesn't stretch across it. Only the widest breakpoint follows

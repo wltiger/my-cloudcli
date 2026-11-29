@@ -487,12 +487,10 @@ const addSessionEffortColumn = (db: Database): void => {
 };
 
 /**
- * Adds the `permission_mode` column that records a session's permission-mode
- * choice.
+ * Adds the `permission_mode` column that records a session's permission mode.
  *
- * The column is still written on every send but currently has no reader: its
- * only consumer was the retired scheduled-trigger runner. Kept (rather than
- * dropped) because it is cheap and a future reader is plausible.
+ * Existing rows stay NULL; the composer then falls back to the mode it kept in
+ * browser storage for that session before this column existed.
  */
 const addSessionPermissionModeColumn = (db: Database): void => {
   const sessionsTableInfo = getTableInfo(db, 'sessions');

@@ -337,14 +337,19 @@ export default function ChatComposer({
           exit animation — it renders null itself once there is nothing left
           to show, and a pending panel replaces it instantly. */}
       {!hasPendingPermissions && (
-        <div className={`pointer-events-none absolute bottom-full left-1/2 z-10 w-[calc(100%-1rem)] ${widthClasses.column} -translate-x-1/2 translate-y-px bg-transparent sm:w-[calc(100%-2rem)]`}>
-          <ActivityIndicator
-            activity={activity}
-            backgroundWorkOutstanding={backgroundWorkOutstanding}
-            onAbort={onAbortSession}
-            isInputFocused={isInputFocused}
-            isFaded={isUserScrolledUp}
-          />
+        // The outer box is inset by the shell's horizontal padding so it matches the
+        // shell's content box. The input below takes its percentage width from that
+        // content box, so the tabs line up with the input's edges at every pane width.
+        <div className="pointer-events-none absolute inset-x-2 bottom-full z-10 translate-y-px bg-transparent sm:inset-x-4">
+          <div className={`${widthClasses.column} mx-auto`}>
+            <ActivityIndicator
+              activity={activity}
+              backgroundWorkOutstanding={backgroundWorkOutstanding}
+              onAbort={onAbortSession}
+              isInputFocused={isInputFocused}
+              isFaded={isUserScrolledUp}
+            />
+          </div>
         </div>
       )}
 

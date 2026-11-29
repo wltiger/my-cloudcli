@@ -138,13 +138,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- restores its exact runtime configuration instead of provider defaults.
     model TEXT,
     effort TEXT,
-    -- Permission mode this session runs with (each provider has its own
-    -- vocabulary; the client only sends provider-valid modes). Written on
-    -- every send, but currently has NO reader: its only consumer was the
-    -- fork's scheduled-trigger runner, which was retired in favour of
-    -- upstream's scheduled-message dispatcher (that dispatcher carries the
-    -- mode a message was scheduled with, rather than inheriting the
-    -- session's). Kept because it is cheap and a future reader is plausible.
+    -- Permission mode this session runs with, recorded the same way so it
+    -- follows the session to every browser instead of living in one.
     permission_mode TEXT,
     -- The app session this one was branched from, NULL for sessions created
     -- normally. Informational only: a fork is a fully independent provider
