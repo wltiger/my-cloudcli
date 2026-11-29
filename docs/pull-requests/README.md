@@ -17,6 +17,7 @@ Entries are numbered locally and kept forever, including the ones that never shi
 | [PR07](PR07-opencode-orphan-servers-on-windows.md) ([中文](PR07-opencode-orphan-servers-on-windows.zh-CN.md)) | Orphaned `opencode serve` processes are only reaped on Linux | Issue | Won't submit — identical to upstream, costs this fork nothing, evidence not measured | — |
 | [PR08](PR08-detached-run-replies-not-live.md) ([中文](PR08-detached-run-replies-not-live.zh-CN.md)) | A reply the server sends on its own does not stream to a tab that has the session open | Issue | Won't submit — fixed here (#31), evidence not measured in a browser, fix is upstream's design call | — |
 | [PR09](PR09-cursor-cancel-test-hangs-on-windows.md) ([中文](PR09-cursor-cancel-test-hangs-on-windows.zh-CN.md)) | A cursor cancel test never finishes on Windows, so `npm test` hangs | Issue | Won't submit — worked around with a skip flag, fix is upstream's design call | — |
+| [PR10](PR10-ordered-list-two-digit-marker-clipped.md) ([中文](PR10-ordered-list-two-digit-marker-clipped.zh-CN.md)) | Ordered-list markers of two digits stick out past the list's left edge | PR | Won't submit — one-line fix is cheap to carry; at upstream's defaults the marker stays on screen (duplicate check not run) | — |
 
 ## If you revive one of these
 
