@@ -36,13 +36,13 @@
     "button": "压缩"
   },
   "fork": {
-    "dialogTitle": "给分叉起个名字",
-    "dialogDescription": "分叉已经创建好并打开了。可以改个名字，也可以取消，保留创建时的名字。",
+    "dialogTitle": "给派生的会话起个名字",
+    "dialogDescription": "派生的会话已经创建好并打开了。可以改个名字，也可以取消，保留创建时的名字。",
     "cancel": "取消",
     "confirm": "重命名",
     "renaming": "重命名中…",
-    "failed": "分叉失败：{{message}}",
-    "renameFailed": "分叉已创建，但改名失败：{{message}}"
+    "failed": "派生失败：{{message}}",
+    "renameFailed": "派生的会话已创建，但改名失败：{{message}}"
   },
   "clear": {
     "description": "归档当前对话，在一个新的空会话里继续。"
