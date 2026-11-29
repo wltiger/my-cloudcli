@@ -50,6 +50,8 @@
 
 **v1.37.8 更新（2026-11-09）：** 官方新加的两处界面也跟着阅读设置走。`SteeredMessageCard.tsx`（官方文件，插话还没被读到时显示的卡片）把写死的 `max-w-[54.25rem]` 换成 `widthClasses.column`，和 `QueuedMessageCard.tsx` 的改法一样，所以两张卡片在任何宽度下都和输入框对齐。`MessageComponent.tsx` 里的旁问气泡，左右留白改用 `spacingClasses.row`，并且不再自己写 prose 字号（去掉了 `prose-sm`），由 `Markdown` 接上字号设置。同一个文件里 `isGrouped` 用官方带旁问判断的写法，fork 只保留两行 hook（`useChatSpacing`、`useChatWidthClasses`）。
 
+**有序列表内边距（2026-11-29）：** `src/modules/chat/transcript/Markdown.tsx` 的 `ol` 用 `pl-[1.625em]`，不用官方的 `pl-5`。outside 的编号只能放在列表左内边距里，而 `pl-5` 固定 20px，所以大阅读字号下两位数编号（「10. 」= 1.5em，`prose-xl` 下 30px）最多伸出 10px，间距选「无」时十位数直接掉到屏幕外。`1.625em` 是 Tailwind Typography 自己给 `ol` 的内边距，随字号变。已实测，没报给官方：`docs/pull-requests/PR10`。这一行冲突时保留 `pl-[1.625em]`。
+
 ## 4. 模型名智能提炼 + 选择器加宽
 
 **涉及文件：** `src/modules/chat/composer/ComposerModelMenu.tsx`、`src/modules/chat/utils/modelLabel.ts`（含测试 `src/modules/chat/tests/modelLabel.test.ts`）

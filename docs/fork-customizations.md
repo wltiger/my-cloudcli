@@ -50,6 +50,8 @@ Design notes worth keeping: `useChatProseClassName()` is the single funnel for t
 
 **v1.37.8 update (2026-11-09):** Upstream's two new surfaces follow the reading settings too. `SteeredMessageCard.tsx` (upstream, the card for a message steered into a running turn) uses `widthClasses.column` in place of its hard-coded `max-w-[54.25rem]`, the same change `QueuedMessageCard.tsx` carries, so the two cards line up with the composer at every width. The side-question aside in `MessageComponent.tsx` takes the row padding from `spacingClasses.row` and names no prose size of its own (`prose-sm` removed), so `Markdown` folds in the font level. In the same file `isGrouped` is upstream's side-question-aware expression; the fork keeps only its two hook lines (`useChatSpacing`, `useChatWidthClasses`).
 
+**Ordered-list padding (2026-11-29):** `src/modules/chat/transcript/Markdown.tsx`'s `ol` uses `pl-[1.625em]` instead of upstream's `pl-5`. An outside marker only has the list's left padding to sit in, and `pl-5` is a fixed 20px, so at the larger reading sizes a two-digit marker ("10. " = 1.5em, 30px at `prose-xl`) stuck out by up to 10px and, at spacing None, lost its tens digit off the screen edge. `1.625em` is Tailwind Typography's own `ol` padding and scales with the level. Measured, not reported upstream: `docs/pull-requests/PR10`. On conflict on that line, keep `pl-[1.625em]`.
+
 ## 4. Model label prettification + wider selector
 
 **Files:** `src/modules/chat/composer/ComposerModelMenu.tsx`, `src/modules/chat/utils/modelLabel.ts` (+ test `src/modules/chat/tests/modelLabel.test.ts`)
