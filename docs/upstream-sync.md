@@ -96,6 +96,7 @@ For each conflicting file (from step 1's list):
 
 - **Duplicate registration.** Both sides add something at the same conceptual slot (a route, an event listener, an export) but at different insertion points in the file, so git sees no overlap. The framework then silently uses only one of them (e.g. Express matching the first of two identically-pathed route handlers) — no error, just quietly wrong behavior. Route tables, registries, and other "list of handlers keyed by name/path" files are the highest-risk shape.
 - **Rename that only reached one side.** Upstream renames a shared symbol (a constant, a type); git applies the rename to every line upstream's diff touches, but a fork-added line referencing the old name — sitting outside any conflict hunk — doesn't get touched and silently goes stale. `npm run typecheck` catches this if the old name no longer exists at all; it won't catch a rename to something that still happens to compile (e.g. a still-valid but now-wrong string literal).
+- **Duplicate keys in translation JSON.** Locale files have the same shape as a route table: both sides add the same key at different places, git merges both without a conflict, and `JSON.parse` silently keeps the last one (v1.37.11: the fork's older zh-CN `claudeStatus.backgroundTask` and upstream's new block). Check for duplicate keys in the *resolved working-tree* files, after step 5 — not in the step 1 preview, where a file that still carries conflict markers cannot be checked, so the preview skips exactly the files most likely to hold the duplicate.
 
 ## 6. Verify
 
