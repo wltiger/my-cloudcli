@@ -212,7 +212,7 @@ export default function AppearanceSettingsTab({
             label={t('appearanceSettings.chatWidth.label', 'Content width')}
             description={t(
               'appearanceSettings.chatWidth.description',
-              'How wide the message column runs. Standard follows the pane (80% of its width, on phones too); Full uses the whole width.',
+              'How wide the message column runs. Standard takes 80% of the pane on wide screens (never below 54.25rem) and the full width on phones and narrow panes; Full always uses the whole width.',
             )}
           >
             <select
