@@ -5,6 +5,7 @@ import readline from 'node:readline';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { setCodexThreadName } from '@/modules/providers/list/codex/codex-session-titles.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
 import type { IProviderSessions } from '@/shared/interfaces.js';
 import { prepareTranscriptMessages } from '@/shared/message-unification.js';
@@ -1943,6 +1944,11 @@ async function attachCodexSubagentTranscripts(
 
 /** The provider registry uses this reader for session history and message edits. */
 export class CodexSessionsProvider implements IProviderSessions {
+  /** Fork-owned: a CloudCLI rename is written back to Codex (see codex-session-titles.ts). */
+  writeSessionTitle(providerSessionId: string, title: string): void {
+    setCodexThreadName(providerSessionId, title);
+  }
+
   /**
    * Resolves the last turn to keep when the turn `anchorId` names is replaced.
    *

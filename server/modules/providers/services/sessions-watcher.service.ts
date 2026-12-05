@@ -50,6 +50,14 @@ export function getProviderWatchPaths(): ProviderWatchPath[] {
       rootPath: path.join(homeDir, '.codex', 'sessions'),
     },
     {
+      // Fork-owned: a rename writes only Codex's name index, never a rollout
+      // under `sessions/`. One file, which Codex rewrites whole, so its mtime
+      // moves. Not created when missing: the root here is a file, not a folder.
+      provider: 'codex',
+      rootPath: path.join(homeDir, '.codex', 'session_index.jsonl'),
+      createIfMissing: false,
+    },
+    {
       provider: 'opencode',
       rootPath: path.join(homeDir, '.local', 'share', 'opencode'),
     },

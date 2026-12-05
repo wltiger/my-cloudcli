@@ -77,7 +77,7 @@ export type CodexThreadFork = {
  * a crash taking every pending fork with it — for no measurable gain next to
  * the model turn that follows.
  */
-async function withAppServer<T>(
+export async function withAppServer<T>(
   run: (helpers: {
     call: (method: string, params: unknown) => Promise<unknown>;
     /** Registers a handler for every notification (no `id`) the app-server sends. Returns a function that removes it. */

@@ -4,7 +4,12 @@ import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import {
-  buildLookupMap,
+  applyCodexThreadName,
+  applyCodexThreadNames,
+  isCodexSessionIndexPath,
+  readCodexThreadNames,
+} from '@/modules/providers/list/codex/codex-session-titles.js';
+import {
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
@@ -29,7 +34,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
    * Scans ~/.codex/sessions and upserts discovered sessions into DB.
    */
   async synchronize(since?: Date): Promise<number> {
-    const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
+    const nameMap = await readCodexThreadNames();
     const files = await findFilesRecursivelyCreatedAfter(
       path.join(this.codexHome, 'sessions'),
       '.jsonl',
@@ -65,6 +70,10 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       processed += 1;
     }
 
+    // Rows indexed by earlier scans are never re-read (the `since` cursor), so
+    // a rename made since then reaches them only here. Fork-owned.
+    applyCodexThreadNames(nameMap);
+
     return processed;
   }
 
@@ -76,14 +85,21 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
+    const nameMap = await readCodexThreadNames();
+    // A rename writes only the name index. Fork-owned: the watcher reports the
+    // last row it renamed; a rewrite that renamed several reaches the others'
+    // sidebars on the next refresh.
+    if (isCodexSessionIndexPath(filePath)) {
+      return applyCodexThreadNames(nameMap).at(-1) ?? null;
+    }
+
     const parsed = await this.processSessionFile(filePath, nameMap);
     if (!parsed) {
       return null;
     }
 
     const timestamps = await readFileTimestamps(filePath);
-    return sessionsDb.createSession(
+    const appSessionId = sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
       parsed.projectPath,
@@ -92,6 +108,15 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       timestamps.updatedAt,
       filePath
     );
+
+    // The upsert keeps the stored name of a row CloudCLI created, so Codex's
+    // name is applied explicitly. Fork-owned.
+    const threadName = nameMap.get(parsed.sessionId);
+    if (threadName) {
+      applyCodexThreadName(parsed.sessionId, threadName);
+    }
+
+    return appSessionId;
   }
 
   /**
@@ -133,6 +158,15 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
 
     // App-created sessions are keyed by an app id, so disk-discovered provider
     // ids must be resolved through the provider-id mapping first.
+    // Codex's own name comes first, over a stored one. Fork-owned.
+    const threadName = nameMap.get(parsed.sessionId);
+    if (threadName) {
+      return {
+        ...parsed,
+        sessionName: normalizeSessionName(threadName, 'Untitled Codex Session'),
+      };
+    }
+
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
@@ -143,10 +177,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       };
     }
 
-    let sessionName = nameMap.get(parsed.sessionId);
-    if (!sessionName) {
-      sessionName = await this.extractLastAgentMessageFromEnd(filePath);
-    }
+    const sessionName = await this.extractLastAgentMessageFromEnd(filePath);
 
     return {
       ...parsed,
