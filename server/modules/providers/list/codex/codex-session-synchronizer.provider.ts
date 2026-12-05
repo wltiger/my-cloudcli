@@ -3,14 +3,14 @@ import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 
 import { sessionsDb } from '@/modules/database/index.js';
-import {
-  applyCodexThreadName,
-  applyCodexThreadNames,
-  isCodexSessionIndexPath,
-  readCodexThreadNames,
-} from '@/modules/providers/list/codex/codex-session-titles.js';
 import { readCodexSessionTimestamps } from '@/modules/providers/list/codex/codex-session-timestamps.js';
 import {
+  applyCurrentCodexThreadName,
+  applyCurrentCodexThreadNames,
+  isCodexSessionIndexPath,
+} from '@/modules/providers/list/codex/codex-session-titles.js';
+import {
+  buildLookupMap,
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
@@ -34,7 +34,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
    * Scans ~/.codex/sessions and upserts discovered sessions into DB.
    */
   async synchronize(since?: Date): Promise<number> {
-    const nameMap = await readCodexThreadNames();
+    const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
     const files = await findFilesRecursivelyCreatedAfter(
       path.join(this.codexHome, 'sessions'),
       '.jsonl',
@@ -70,9 +70,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       processed += 1;
     }
 
-    // Rows indexed by earlier scans are never re-read (the `since` cursor), so
-    // a rename made since then reaches them only here. Fork-owned.
-    applyCodexThreadNames(nameMap);
+    // Fork-owned: Codex's current names win, also on rows earlier scans indexed.
+    applyCurrentCodexThreadNames();
 
     return processed;
   }
@@ -85,14 +84,13 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const nameMap = await readCodexThreadNames();
-    // A rename writes only the name index. Fork-owned: the watcher reports the
-    // last row it renamed; a rewrite that renamed several reaches the others'
-    // sidebars on the next refresh.
+    // Fork-owned: a rename writes only Codex's name index. The watcher reports
+    // the last row it renamed (codex-session-titles.ts).
     if (isCodexSessionIndexPath(filePath)) {
-      return applyCodexThreadNames(nameMap).at(-1) ?? null;
+      return applyCurrentCodexThreadNames().at(-1) ?? null;
     }
 
+    const nameMap = await buildLookupMap(path.join(this.codexHome, 'session_index.jsonl'), 'id', 'thread_name');
     const parsed = await this.processSessionFile(filePath, nameMap);
     if (!parsed) {
       return null;
@@ -108,14 +106,8 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       timestamps.updatedAt,
       filePath
     );
-
-    // The upsert keeps the stored name of a row CloudCLI created, so Codex's
-    // name is applied explicitly. Fork-owned.
-    const threadName = nameMap.get(parsed.sessionId);
-    if (threadName) {
-      applyCodexThreadName(parsed.sessionId, threadName);
-    }
-
+    // Fork-owned: Codex's current name wins over the name chosen above.
+    applyCurrentCodexThreadName(parsed.sessionId);
     return appSessionId;
   }
 
@@ -158,15 +150,6 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
 
     // App-created sessions are keyed by an app id, so disk-discovered provider
     // ids must be resolved through the provider-id mapping first.
-    // Codex's own name comes first, over a stored one. Fork-owned.
-    const threadName = nameMap.get(parsed.sessionId);
-    if (threadName) {
-      return {
-        ...parsed,
-        sessionName: normalizeSessionName(threadName, 'Untitled Codex Session'),
-      };
-    }
-
     const existingSession = sessionsDb.getSessionByProviderSessionId(parsed.sessionId)
       ?? sessionsDb.getSessionById(parsed.sessionId);
     const existingSessionName = existingSession?.custom_name;
@@ -177,7 +160,10 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       };
     }
 
-    const sessionName = await this.extractLastAgentMessageFromEnd(filePath);
+    let sessionName = nameMap.get(parsed.sessionId);
+    if (!sessionName) {
+      sessionName = await this.extractLastAgentMessageFromEnd(filePath);
+    }
 
     return {
       ...parsed,

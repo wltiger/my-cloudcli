@@ -14,7 +14,7 @@ import test from 'node:test';
 import chokidar from 'chokidar';
 
 import { readCodexSessionTimestamps } from '@/modules/providers/list/codex/codex-session-timestamps.js';
-import { isDroppedPollingChange } from '@/modules/providers/services/watcher-dropped-change.js';
+import { isDroppedPollingChange, onDroppedPollingChange } from '@/modules/providers/services/watcher-dropped-change.js';
 
 const stats = (size: number, mtimeMs: number, atimeMs: number) => ({ size, mtimeMs, atimeMs });
 
@@ -55,11 +55,8 @@ test('a polling watcher drops a frozen-mtime append, and the raw event still rep
     binaryInterval: 1_000,
   });
   watcher.on('change', (changed: string) => changes.push(changed));
-  watcher.on('raw', (event: string, changed: string, details: unknown) => {
-    if (isDroppedPollingChange(event, details)) {
-      recovered.push(changed);
-    }
-  });
+  // The same registration the sessions watcher uses.
+  onDroppedPollingChange(watcher, (changed) => recovered.push(changed));
 
   try {
     await new Promise<void>((resolve) => watcher.once('ready', () => resolve()));
@@ -81,7 +78,7 @@ test('a polling watcher drops a frozen-mtime append, and the raw event still rep
   }
 });
 
-test('a Codex rollout is as recent as its ctime when its mtime stays put', async () => {
+test('on Windows a Codex rollout is as recent as its ctime when its mtime stays put; elsewhere its mtime counts', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-timestamps-'));
   const filePath = path.join(dir, 'rollout.jsonl');
   try {
@@ -91,8 +88,13 @@ test('a Codex rollout is as recent as its ctime when its mtime stays put', async
     const { ctimeMs } = await fs.stat(filePath);
 
     const timestamps = await readCodexSessionTimestamps(filePath);
-    assert.equal(timestamps.updatedAt, new Date(ctimeMs).toISOString());
-    assert.ok(Date.parse(timestamps.updatedAt as string) > frozen.getTime());
+    if (process.platform === 'win32') {
+      assert.equal(timestamps.updatedAt, new Date(ctimeMs).toISOString());
+      assert.ok(Date.parse(timestamps.updatedAt as string) > frozen.getTime());
+    } else {
+      // A chmod or rename moves the ctime too, and is no new activity.
+      assert.equal(timestamps.updatedAt, frozen.toISOString());
+    }
 
     assert.deepEqual(await readCodexSessionTimestamps(path.join(dir, 'missing.jsonl')), {});
   } finally {

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -17,27 +17,36 @@ import { normalizeSessionName } from '@/shared/utils.js';
  * file, and every name in it is applied to the CloudCLI row of its thread,
  * replacing whatever the row had. A CloudCLI rename is written back through
  * `thread/name/set`, so the two sides agree and the latest rename wins.
+ *
+ * The index is read synchronously right before its names are written to the
+ * database, with no `await` in between. A rollout sync and an index sync can
+ * run at the same time (VS Code names a thread about a second after the turn
+ * ends), and a name read before an `await` could otherwise overwrite a newer
+ * one written while it waited.
  */
 
 const UNTITLED_CODEX_SESSION = 'Untitled Codex Session';
 const SESSION_INDEX_FILE_NAME = 'session_index.jsonl';
 
-/** Resolved per call, so tests can point the home directory elsewhere. */
+/** Used by the sessions watcher to watch the index. Resolved per call, so tests can point the home directory elsewhere. */
 export function getCodexSessionIndexPath(): string {
   return path.join(os.homedir(), '.codex', SESSION_INDEX_FILE_NAME);
 }
 
-/** True for Codex's name index, as opposed to a thread's rollout. */
+/** Used by the Codex session synchronizer to tell the name index from a thread's rollout. */
 export function isCodexSessionIndexPath(filePath: string): boolean {
   return path.basename(filePath) === SESSION_INDEX_FILE_NAME;
 }
 
-/** Thread id → current name. The last line of a thread wins; unreadable lines are skipped. */
-export async function readCodexThreadNames(indexPath = getCodexSessionIndexPath()): Promise<Map<string, string>> {
+/**
+ * Thread id → current name. The last line of a thread wins; unreadable lines
+ * are skipped; a missing index is an empty map. Exported for the tests.
+ */
+export function readCodexThreadNames(): Map<string, string> {
   const names = new Map<string, string>();
   let content: string;
   try {
-    content = await readFile(indexPath, 'utf8');
+    content = readFileSync(getCodexSessionIndexPath(), 'utf8');
   } catch {
     return names;
   }
@@ -65,7 +74,7 @@ export async function readCodexThreadNames(indexPath = getCodexSessionIndexPath(
  * alone. Names are compared normalized, so a name longer than the sidebar
  * keeps is not rewritten on every scan.
  */
-export function applyCodexThreadName(threadId: string, name: string): string | null {
+function applyCodexThreadName(threadId: string, name: string): string | null {
   if (sessionsDb.isProviderSessionSuperseded(threadId, 'codex')) {
     return null;
   }
@@ -84,10 +93,14 @@ export function applyCodexThreadName(threadId: string, name: string): string | n
   return row.session_id;
 }
 
-/** Applies every name of the index; returns the app session ids of the rows that changed, in index order. */
-export function applyCodexThreadNames(names: Map<string, string>): string[] {
+/**
+ * Used by the Codex session synchronizer after a full scan and when the index
+ * itself changed: applies every current name. Returns the app session ids of
+ * the rows that changed, in index order.
+ */
+export function applyCurrentCodexThreadNames(): string[] {
   const changed: string[] = [];
-  for (const [threadId, name] of names) {
+  for (const [threadId, name] of readCodexThreadNames()) {
     const sessionId = applyCodexThreadName(threadId, name);
     if (sessionId) {
       changed.push(sessionId);
@@ -97,14 +110,34 @@ export function applyCodexThreadNames(names: Map<string, string>): string[] {
 }
 
 /**
- * Writes a CloudCLI rename back to Codex, in the background. A failure is only
- * a warning: the row is already renamed, and Codex's name wins again at the
- * next sync — the same contract as Antigravity's write-back.
+ * Used by the Codex session synchronizer right after it upserts one thread's
+ * row: that row's stored name (or the name the upsert kept, for a row CloudCLI
+ * created) gives way to the thread's current Codex name, when there is one.
+ */
+export function applyCurrentCodexThreadName(threadId: string): void {
+  const name = readCodexThreadNames().get(threadId);
+  if (name) {
+    applyCodexThreadName(threadId, name);
+  }
+}
+
+/** Write-backs run one at a time, so two quick renames reach Codex in the order they were made. */
+let writeBackQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Used by the Codex sessions provider (`writeSessionTitle`) to write a
+ * CloudCLI rename back to Codex, in the background. A failure is only a
+ * warning: the row is already renamed, and Codex's name wins again at the next
+ * sync — the same contract as Antigravity's write-back.
  */
 export function setCodexThreadName(threadId: string, name: string): void {
-  void withAppServer(({ call }) => call('thread/name/set', { threadId, name }))
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn('[codex] Could not write the session name to Codex:', message);
-    });
+  writeBackQueue = writeBackQueue
+    .then(() => withAppServer(({ call }) => call('thread/name/set', { threadId, name })))
+    .then(
+      () => undefined,
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn('[codex] Could not write the session name to Codex:', message);
+      },
+    );
 }

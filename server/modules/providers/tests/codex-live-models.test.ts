@@ -198,7 +198,7 @@ test('a failed refresh keeps the last good listing and retries after thirty seco
   assert.deepEqual(values(await resolve(CODEX_PREDEFINED_MODELS)), ['gpt-6.3-sol']);
 });
 
-test('a first read that fails is retried after thirty seconds, serving the fallback meanwhile', async () => {
+test('while no read has succeeded, the retry after thirty seconds is waited on', async () => {
   const { resolve, clock, reads } = createResolver([
     new Error('offline'),
     catalog(entry('gpt-6.2-sol', 1)),
@@ -206,13 +206,12 @@ test('a first read that fails is retried after thirty seconds, serving the fallb
 
   assert.equal((await resolve(CODEX_PREDEFINED_MODELS)).DEFAULT, 'gpt-6.1-sol');
   clock.now = 30_000 - 1;
-  await resolve(CODEX_PREDEFINED_MODELS);
+  assert.equal((await resolve(CODEX_PREDEFINED_MODELS)).DEFAULT, 'gpt-6.1-sol', 'the fallback stands in meanwhile');
   await flushBackgroundWork();
   assert.equal(reads(), 1);
 
+  // A page reads the catalog once, when it opens: it must get the listing, not the fallback again.
   clock.now = 30_000;
-  await resolve(CODEX_PREDEFINED_MODELS);
-  await flushBackgroundWork();
-  assert.equal(reads(), 2);
   assert.deepEqual(values(await resolve(CODEX_PREDEFINED_MODELS)), ['gpt-6.2-sol']);
+  assert.equal(reads(), 2);
 });

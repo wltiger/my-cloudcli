@@ -76,6 +76,8 @@ export type CodexThreadFork = {
  * and a shared child would need lifecycle handling — restarts, back-pressure,
  * a crash taking every pending fork with it — for no measurable gain next to
  * the model turn that follows.
+ *
+ * Fork-owned export: used by codex-session-titles.ts to write a CloudCLI rename back with `thread/name/set`.
  */
 export async function withAppServer<T>(
   run: (helpers: {

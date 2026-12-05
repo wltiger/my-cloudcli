@@ -47,12 +47,7 @@ async function withCodexHome(runTest: (home: CodexHome) => Promise<void>): Promi
   const projectPath = path.join(tempRoot, 'project');
   await fs.mkdir(projectPath, { recursive: true });
 
-  closeConnection();
-  process.env.DATABASE_PATH = path.join(tempRoot, 'auth.db');
-  await fs.writeFile(process.env.DATABASE_PATH, '');
-  await initializeDatabase();
   const restoreHomeDir = patchHomeDir(homeDir);
-
   const home: CodexHome = {
     homeDir,
     codexDir,
@@ -77,6 +72,10 @@ async function withCodexHome(runTest: (home: CodexHome) => Promise<void>): Promi
   };
 
   try {
+    closeConnection();
+    process.env.DATABASE_PATH = path.join(tempRoot, 'auth.db');
+    await fs.writeFile(process.env.DATABASE_PATH, '');
+    await initializeDatabase();
     await runTest(home);
   } finally {
     restoreHomeDir();
@@ -213,40 +212,48 @@ test('a thread a session was edited off keeps its row name', { concurrency: fals
   });
 });
 
-test('a CloudCLI rename is written back with thread/name/set', { concurrency: false }, async () => {
+test('CloudCLI renames are written back with thread/name/set, one at a time and in order', { concurrency: false }, async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codex-name-set-'));
-  const log = path.join(dir, 'received.jsonl');
+  const log = path.join(dir, 'events.log');
   const script = path.join(dir, 'fake-app-server.cjs');
   await fs.writeFile(log, '');
+  // Logs `received <name>` and `answered <name>`; the first name is answered slowly,
+  // the way a slow app-server handshake would make it finish last.
   await fs.writeFile(script, `
 const fs = require('node:fs');
 const readline = require('node:readline');
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
-  fs.appendFileSync(${JSON.stringify(log)}, line + '\\n');
-  if (message.id !== undefined) {
-    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n');
-  }
+  if (message.id === undefined) return;
+  const answer = () => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: {} }) + '\\n');
+  if (message.method !== 'thread/name/set') return answer();
+  const name = message.params.threadId + ':' + message.params.name;
+  fs.appendFileSync(${JSON.stringify(log)}, 'received ' + name + '\\n');
+  setTimeout(() => {
+    fs.appendFileSync(${JSON.stringify(log)}, 'answered ' + name + '\\n');
+    answer();
+  }, message.params.name === 'first' ? 800 : 0);
 });
 `);
 
   const original = codexAppServer.resolveCommand;
   codexAppServer.resolveCommand = () => ({ command: process.execPath, args: [script], env: process.env });
   try {
-    new CodexSessionsProvider().writeSessionTitle('thread-1', 'Named in CloudCLI');
+    const provider = new CodexSessionsProvider();
+    provider.writeSessionTitle('thread-1', 'first');
+    provider.writeSessionTitle('thread-1', 'second');
 
-    let calls: Array<{ method?: string; params?: unknown }> = [];
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      calls = (await fs.readFile(log, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
-      if (calls.some((call) => call.method === 'thread/name/set')) {
-        break;
-      }
+    let events: string[] = [];
+    for (let attempt = 0; attempt < 200 && events.length < 4; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
+      events = (await fs.readFile(log, 'utf8')).split('\n').filter(Boolean);
     }
-    assert.deepEqual(
-      calls.find((call) => call.method === 'thread/name/set')?.params,
-      { threadId: 'thread-1', name: 'Named in CloudCLI' },
-    );
+    assert.deepEqual(events, [
+      'received thread-1:first',
+      'answered thread-1:first',
+      'received thread-1:second',
+      'answered thread-1:second',
+    ]);
   } finally {
     codexAppServer.resolveCommand = original;
     await fs.rm(dir, { recursive: true, force: true });

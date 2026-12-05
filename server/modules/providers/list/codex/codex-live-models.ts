@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
 import type { ProviderModelOption, ProviderModelsDefinition } from '@/shared/types.js';
+import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
 /**
  * Fork-owned: the Codex model picker follows the catalog of the Codex CLI that
@@ -23,7 +24,12 @@ const CODEX_MODELS_MAX_BUFFER = 64 * 1024 * 1024;
 
 const MODEL_FAMILY_PATTERN = /^gpt-(\d+(?:\.\d+)*)-([a-z]+)$/;
 
-/** Runs `codex debug models` on the Codex CLI that chats run and returns its stdout. */
+/**
+ * Runs `codex debug models` on the Codex CLI that chats run and returns its
+ * stdout. The native binary runs directly, as the SDK runs it: through the npm
+ * launcher, a timeout on Windows would kill only the launcher and leave the
+ * native process behind.
+ */
 function readInstalledCodexCatalog(): Promise<string> {
   const cli = resolveCodexCli();
   if (!cli) {
@@ -32,8 +38,8 @@ function readInstalledCodexCatalog(): Promise<string> {
 
   return new Promise((resolve, reject) => {
     execFile(
-      cli.command,
-      [...cli.commandArgs, 'debug', 'models'],
+      cli.executablePath,
+      ['debug', 'models'],
       {
         env: createCodexProcessEnv(cli),
         timeout: CODEX_MODELS_TIMEOUT_MS,
@@ -45,19 +51,18 @@ function readInstalledCodexCatalog(): Promise<string> {
   });
 }
 
-const readString = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim() ? value : undefined;
-
 /** The visible models of a `codex debug models` listing, in Codex's own priority order. */
 function parseCodexCatalog(output: string): ProviderModelOption[] {
-  const parsed = JSON.parse(output) as { models?: unknown };
-  if (!Array.isArray(parsed.models)) {
+  const parsed = readObjectRecord(JSON.parse(output));
+  if (!Array.isArray(parsed?.models)) {
     return [];
   }
 
   return parsed.models
-    .filter((model): model is Record<string, unknown> => typeof model === 'object' && model !== null)
-    .filter((model) => model.visibility === 'list' && readString(model.slug))
+    .map((model: unknown) => readObjectRecord(model))
+    .filter((model): model is Record<string, unknown> => Boolean(model)
+      && model?.visibility === 'list'
+      && Boolean(readOptionalString(model?.slug)))
     .map((model, index) => ({ model, index }))
     .sort((a, b) => {
       const priorityA = typeof a.model.priority === 'number' ? a.model.priority : Number.MAX_SAFE_INTEGER;
@@ -68,23 +73,23 @@ function parseCodexCatalog(output: string): ProviderModelOption[] {
 }
 
 function toModelOption(model: Record<string, unknown>): ProviderModelOption {
-  const slug = model.slug as string;
+  const slug = readOptionalString(model.slug) as string;
   const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
   const effortValues = levels.flatMap((level: unknown) => {
-    const record = typeof level === 'object' && level !== null ? level as Record<string, unknown> : {};
-    const value = readString(record.effort);
+    const record = readObjectRecord(level);
+    const value = readOptionalString(record?.effort);
     if (!value) {
       return [];
     }
-    const description = readString(record.description);
+    const description = readOptionalString(record?.description);
     return [description ? { value, description } : { value }];
   });
-  const defaultEffort = readString(model.default_reasoning_level);
-  const description = readString(model.description);
+  const defaultEffort = readOptionalString(model.default_reasoning_level);
+  const description = readOptionalString(model.description);
 
   return {
     value: slug,
-    label: readString(model.display_name) ?? slug,
+    label: readOptionalString(model.display_name) ?? slug,
     ...(description ? { description } : {}),
     ...(effortValues.length > 0
       ? { effort: { ...(defaultEffort ? { default: defaultEffort } : {}), values: effortValues } }
@@ -151,8 +156,9 @@ type CodexModelCatalogResolverOptions = {
 /**
  * Builds the catalog resolver. The first read waits on the CLI; after that a
  * cached listing is served and, once stale, refreshed in the background. A
- * failed read keeps the last good listing and is retried sooner. Tests pass a
- * fake CLI and clock.
+ * failed read keeps the last good listing and is retried sooner; while no read
+ * has succeeded, an expired retry is waited on. Used by this file's
+ * `resolveCodexModelCatalog`, and by the tests with a fake CLI and clock.
  */
 export function createCodexModelCatalogResolver({
   readCatalog = readInstalledCodexCatalog,
@@ -177,9 +183,12 @@ export function createCodexModelCatalogResolver({
   };
 
   return async (shipped) => {
-    if (!cached) {
+    const expired = cached !== null && now() >= cached.expiresAt;
+    // Nothing good to serve yet (first read, or every read so far failed): wait
+    // for the CLI, since a page reads the catalog only once, when it opens.
+    if (!cached || (expired && !cached.options)) {
       await refresh();
-    } else if (now() >= cached.expiresAt) {
+    } else if (expired) {
       void refresh();
     }
 
