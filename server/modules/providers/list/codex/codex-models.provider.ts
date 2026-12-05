@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import TOML from '@iarna/toml';
 
+import { resolveCodexModelCatalog } from '@/modules/providers/list/codex/codex-live-models.js';
 import type { IProviderModels } from '@/shared/interfaces.js';
 import type {
   ProviderCurrentActiveModel,
@@ -168,7 +169,7 @@ const CODEX_CONFIG_PATH = path.join(os.homedir(), '.codex', 'config.toml');
 /** Provider registry model adapter for Codex predefined models and active config. */
 export class CodexProviderModels implements IProviderModels {
   async getSupportedModels(): Promise<ProviderModelsDefinition> {
-    return CODEX_PREDEFINED_MODELS;
+    return resolveCodexModelCatalog(CODEX_PREDEFINED_MODELS);
   }
 
   async getCurrentActiveModel(): Promise<ProviderCurrentActiveModel> {
