@@ -46,6 +46,11 @@
 
 ## BUG
 
+- 2026-12-05 【bug】插件出错时页面只显示 `RPC error <状态码>`,看不到插件返回的真实原因
+  - 复现:插件后端返回非 2xx(如 Codex Usage 插件在 Windows 上启动 codex 失败时返回 502)
+  - 现象:插件页面只显示 "RPC error 502";插件响应体里其实写了原因(`{"error":"Unable to start Codex CLI: spawn codex ENOENT"}`),被丢掉了
+  - 期望:插件页面能看到插件返回的错误原因
+  - 现状:丢弃发生在 `src/modules/plugins/PluginTabContent.tsx:114` 和 `src/modules/plugins/tool-renderers/PluginToolRenderer.tsx:80`(上游文件);2026-12-05 决定当时不改,先记在这里
 - 2026-09-28 【bug】聊天输入有序列表时起始编号不是 1(如 "3. xxxxx"),历史里显示成 "1. xxxx"
   - 复现:发消息时输入 "3. xxxxx"
   - 现象:历史消息显示为 "1. xxxx";用户怀疑是 markdown 格式化问题
