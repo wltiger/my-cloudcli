@@ -9,11 +9,11 @@ import {
   isCodexSessionIndexPath,
   readCodexThreadNames,
 } from '@/modules/providers/list/codex/codex-session-titles.js';
+import { readCodexSessionTimestamps } from '@/modules/providers/list/codex/codex-session-timestamps.js';
 import {
   extractFirstValidJsonlData,
   findFilesRecursivelyCreatedAfter,
   normalizeSessionName,
-  readFileTimestamps,
 } from '@/shared/utils.js';
 import type { IProviderSessionSynchronizer } from '@/shared/interfaces.js';
 
@@ -57,7 +57,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
         }
       }
 
-      const timestamps = await readFileTimestamps(filePath);
+      const timestamps = await readCodexSessionTimestamps(filePath);
       sessionsDb.createSession(
         parsed.sessionId,
         this.provider,
@@ -98,7 +98,7 @@ export class CodexSessionSynchronizer implements IProviderSessionSynchronizer {
       return null;
     }
 
-    const timestamps = await readFileTimestamps(filePath);
+    const timestamps = await readCodexSessionTimestamps(filePath);
     const appSessionId = sessionsDb.createSession(
       parsed.sessionId,
       this.provider,
