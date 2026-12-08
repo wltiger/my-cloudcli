@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { MutableRefObject } from 'react';
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { api } from '@/shared/api';
@@ -56,14 +56,10 @@ type RefusedSendComposer = {
   inputValueRef: MutableRefObject<string>;
   setInput: (value: string) => void;
   setAttachedFiles: (files: File[] | ((current: File[]) => File[])) => void;
-  setEditingAnchorId: (anchorId: string | null) => void;
+  setEditingAnchorId: Dispatch<SetStateAction<string | null>>;
   askBeforeSendingOverBackgroundWork: (work: string[]) => Promise<BackgroundSendChoice>;
   askSideQuestionAndClear: (sessionId: string | null, text: string, scope?: string | null) => void;
-  queueMessage: (
-    draft: QueuedDraft,
-    sessionKey: string | null,
-    owner?: { fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number },
-  ) => Promise<void>;
+  queueMessage: (draft: QueuedDraft, sessionKey: string | null, owner?: { submittedScope?: string | null }) => Promise<void>;
   onSessionProcessing?: MarkSessionProcessing;
   sendMessage: (message: unknown) => void;
   addMessage: (message: ChatMessage) => void;
@@ -118,11 +114,22 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
     const activity = current.processingSessionsRef.current?.get(sent.sessionId);
     const work = ownBackgroundTasks(activity?.tasks ?? []).map((task) => describeBackgroundTask(task, t));
     const choice = await current.askBeforeSendingOverBackgroundWork(work);
+    // The dialog covers the page, but a back gesture can still move the route
+    // while it is open. Files and the edit anchor are not kept per chat, so when
+    // the composer no longer shows A, A's are taken back out of it; A's words
+    // stay in A's own draft.
+    const stillOpen = isOpenFor(current, sent.sessionId);
+    if (!stillOpen) {
+      current.setAttachedFiles((files) => files.filter((file) => !sent.files.includes(file)));
+      current.setEditingAnchorId((anchorId) => (anchorId === sent.anchorId ? null : anchorId));
+    }
     if (choice === 'cancel') {
       return;
     }
     if (choice === 'sideQuestion') {
-      current.setEditingAnchorId(null);
+      if (stillOpen) {
+        current.setEditingAnchorId(null);
+      }
       current.askSideQuestionAndClear(sent.sessionId, sent.content, sent.sessionId);
       return;
     }
@@ -153,7 +160,7 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
 
     // Send anyway: the same frame again, now stopping the work first. The
     // message is already on screen from the first attempt, so no second echo.
-    if (isOpenFor(current, sent.sessionId)) {
+    if (stillOpen) {
       current.setInput('');
       current.inputValueRef.current = '';
       current.setAttachedFiles([]);

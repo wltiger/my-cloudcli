@@ -116,19 +116,63 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-test('a refused send queued from the dialog is cleared once, and a failed queue puts it back once', async () => {
-  const { view } = render(backgroundInA);
-  await typeAndSubmit(view, 'hello', [new File(['notes'], 'notes.txt', { type: 'text/plain' })]);
-  await act(async () => { notifyBackgroundWorkRefused(A); });
-  await waitFor(() => assert.notEqual(view.result.current.backgroundSendPrompt, null));
-  assert.equal(view.result.current.input, 'hello', 'the refusal put the message back first');
+const queuePosts = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => (
+  String(url).includes('/api/user/drafts/queued-message') && init?.method === 'POST'
+));
 
-  queueFails = true;
+/** Sends "hello" with a file in A, has the server refuse it, and waits for the dialog. */
+const refusedWithFile = async () => {
+  const rendered = render(backgroundInA);
+  await typeAndSubmit(rendered.view, 'hello', [new File(['notes'], 'notes.txt', { type: 'text/plain' })]);
+  await act(async () => { notifyBackgroundWorkRefused(A); });
+  await waitFor(() => assert.notEqual(rendered.view.result.current.backgroundSendPrompt, null));
+  assert.equal(rendered.view.result.current.input, 'hello', 'the refusal put the message back first');
+  return rendered;
+};
+
+test('a refused send queued from the dialog leaves the composer: text and file', async () => {
+  const { view } = await refusedWithFile();
+
   await act(async () => { view.result.current.resolveBackgroundSendPrompt('queue'); });
 
-  await waitFor(() => assert.equal(view.result.current.input, 'hello'));
+  await waitFor(() => assert.equal(queuePosts().length, 1));
+  await waitFor(() => assert.equal(view.result.current.input, ''));
+  assert.equal(view.result.current.attachedFiles.length, 0);
+});
+
+test('a refused send whose queue request fails is back in the composer once, text and file', async () => {
+  const { view, messages } = await refusedWithFile();
+  queueFails = true;
+
+  await act(async () => { view.result.current.resolveBackgroundSendPrompt('queue'); });
+
+  await waitFor(() => assert.equal(messages.at(-1)?.type, 'error'));
+  assert.equal(queuePosts().length, 1, 'the queue request was made');
+  assert.equal(view.result.current.input, 'hello', 'not doubled');
   assert.equal(view.result.current.attachedFiles.length, 1, 'its file is back once, not twice');
   assert.equal(readDraftText(A), 'hello');
+});
+
+test('Send anyway after the route moved to B while the dialog was open takes A\'s file and edit back out of the composer', async () => {
+  const { view, sent } = render(backgroundInA);
+  await act(async () => {
+    view.result.current.beginEditMessage({ type: 'user', content: 'hello', transcriptAnchorId: 'anchor-7', timestamp: new Date() } as never);
+  });
+  await typeAndSubmit(view, 'hello again', [new File(['notes'], 'notes.txt', { type: 'text/plain' })]);
+  await act(async () => { notifyBackgroundWorkRefused(A); });
+  await waitFor(() => assert.notEqual(view.result.current.backgroundSendPrompt, null));
+  assert.equal(view.result.current.editingAnchorId, 'anchor-7');
+  routeToB(view);
+  await waitFor(() => assert.equal(view.result.current.input, 'typed in B'));
+
+  await act(async () => { view.result.current.resolveBackgroundSendPrompt('send'); });
+
+  const resent = sent.at(-1) as { type?: string; sessionId?: string; anchorId?: string; interruptBackground?: boolean };
+  assert.deepEqual([resent.type, resent.sessionId, resent.anchorId, resent.interruptBackground], ['chat.edit-send', A, 'anchor-7', true]);
+  assert.equal(view.result.current.attachedFiles.length, 0, 'A\'s file does not ride along with B\'s next send');
+  assert.equal(view.result.current.editingAnchorId, null, 'B\'s next send is not an edit of A\'s message');
+  assert.equal(view.result.current.input, 'typed in B');
+  assert.equal(readDraftText(B), 'typed in B');
 });
 
 test('a refusal for A arriving while the route already shows B leaves B alone and keeps the message in A', async () => {
