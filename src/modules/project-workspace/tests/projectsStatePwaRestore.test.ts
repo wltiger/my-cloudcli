@@ -14,21 +14,26 @@ import type { Project } from '@/shared/types';
  */
 
 const projectsResponse = vi.fn();
-let isPwa = true;
+const sessionDetails = vi.fn();
 
 vi.mock('@/shared/api', () => ({
   api: {
     projects: () => projectsResponse(),
     projectTaskmaster: () => Promise.resolve({ ok: false }),
-    sessionDetails: () => Promise.resolve({ ok: false }),
+    sessionDetails: (sessionId: string) => sessionDetails(sessionId),
     projectSessions: () => Promise.resolve({ ok: false }),
   },
 }));
 
 vi.mock('@/shared/hooks/useDeviceSettings', async (importOriginal) => ({
   ...await importOriginal<Record<string, unknown>>(),
-  getIsPWA: () => isPwa,
+  getIsPWA: () => true,
 }));
+
+const resolvesTo = (sessionId: string) => ({
+  ok: true,
+  json: async () => ({ data: { sessionId, project: { projectId: 'project-1' } } }),
+});
 
 const PROJECT: Project = {
   projectId: 'project-1',
@@ -68,10 +73,11 @@ const renderProjectsState = async (initialSessionId: string | undefined) => {
 };
 
 beforeEach(() => {
-  isPwa = true;
   localStorage.clear();
   projectsResponse.mockReset();
   projectsResponse.mockResolvedValue({ ok: true, json: async () => [PROJECT] });
+  sessionDetails.mockReset();
+  sessionDetails.mockResolvedValue({ ok: false });
 });
 
 afterEach(() => {
@@ -93,4 +99,20 @@ test('a stale link the user opened is left as upstream handles it', async () => 
 
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(navigate.mock.calls.some(([to]) => to === '/'), false);
+});
+
+test('once the reopened session resolved, a later dead link to it is the user\'s own', async () => {
+  localStorage.setItem('lastActiveSessionId', 'S1');
+  sessionDetails.mockResolvedValueOnce(resolvesTo('S1'));
+  const { view, navigate } = await renderProjectsState(undefined);
+  await waitFor(() => assert.equal(view.result.current.selectedSession?.id, 'S1'));
+
+  // Later in the same run its project is deleted (which goes home), and the user opens its link again.
+  act(() => view.result.current.handleProjectDelete('project-1'));
+  const navigationsBefore = navigate.mock.calls.length;
+  act(() => view.rerender({ sessionId: 'S1' }));
+  await waitFor(() => assert.equal(sessionDetails.mock.calls.length, 2));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.deepEqual(navigate.mock.calls.slice(navigationsBefore), [], 'the dead link is not undone as if the relaunch had opened it');
 });

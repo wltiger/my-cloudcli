@@ -998,6 +998,11 @@ export function useProjectsState({
   }, [clearSessionAttention, selectedSession?.id, sessionId]);
 
   useEffect(() => {
+    // The relaunch redirect's id counts until it resolves or the route moves to
+    // another session; after that, a dead link to it is the user's own.
+    if (sessionId && pwaRestoredSessionIdRef.current !== sessionId) {
+      pwaRestoredSessionIdRef.current = null;
+    }
     if (!sessionId) {
       return;
     }
@@ -1017,6 +1022,7 @@ export function useProjectsState({
         if (shouldUpdateSession) {
           setSelectedSession(normalizedSession);
         }
+        pwaRestoredSessionIdRef.current = null;
         rememberLastActiveSessionId(sessionId);
         return;
       }
@@ -1136,6 +1142,7 @@ export function useProjectsState({
           ? { ...previousSession, ...resolvedSession }
           : resolvedSession,
       );
+      pwaRestoredSessionIdRef.current = null;
       rememberLastActiveSessionId(sessionId);
     })();
   }, [navigate, sessionId, projects, selectedProject, selectedSession?.id, selectedSession?.__provider]);
