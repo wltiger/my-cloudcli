@@ -58,12 +58,23 @@ type RefusedSendComposer = {
   setAttachedFiles: (files: File[] | ((current: File[]) => File[])) => void;
   setEditingAnchorId: (anchorId: string | null) => void;
   askBeforeSendingOverBackgroundWork: (work: string[]) => Promise<BackgroundSendChoice>;
-  askSideQuestionAndClear: (sessionId: string | null, text: string) => void;
-  queueMessage: (draft: QueuedDraft, sessionKey: string | null) => Promise<void>;
+  askSideQuestionAndClear: (sessionId: string | null, text: string, scope?: string | null) => void;
+  queueMessage: (
+    draft: QueuedDraft,
+    sessionKey: string | null,
+    owner?: { fromComposer?: boolean; submittedScope?: string | null; submittedRevision?: number },
+  ) => Promise<void>;
   onSessionProcessing?: MarkSessionProcessing;
   sendMessage: (message: unknown) => void;
   addMessage: (message: ChatMessage) => void;
 };
+
+// The composer shows a session's draft once the route names it, before that
+// session is bound (upstream #1932), so "open" needs both to agree: otherwise
+// a refusal for A, arriving while the route is already on B, lands in B.
+const isOpenFor = (composer: RefusedSendComposer, sessionId: string): boolean => (
+  composer.sessionKeyRef.current === sessionId && composer.draftScopeRef.current === sessionId
+);
 
 /**
  * Answers a send the server refused because the process holding the session's
@@ -90,7 +101,7 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
 
   const answerRefusal = useCallback(async (sent: RefusableSend): Promise<void> => {
     const current = composerRef.current;
-    if (current.sessionKeyRef.current !== sent.sessionId) {
+    if (!isOpenFor(current, sent.sessionId)) {
       // Not the open session: the words go back into that session's own draft
       // (its files cannot be kept there), and nothing is asked.
       const draft = readDraftText(sent.sessionId);
@@ -112,7 +123,7 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
     }
     if (choice === 'sideQuestion') {
       current.setEditingAnchorId(null);
-      current.askSideQuestionAndClear(sent.sessionId, sent.content);
+      current.askSideQuestionAndClear(sent.sessionId, sent.content, sent.sessionId);
       return;
     }
     if (choice === 'queue') {
@@ -128,24 +139,29 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
         });
         return;
       }
+      // The message was put back into this composer above, so the queue clears
+      // it from here, and on failure restores it once (fork entry 31).
       await current.queueMessage({
         content: sent.content,
         attachments: sent.files,
         uploadedAttachments: sent.uploadedAttachments,
         options: sent.options,
         waitFor: 'background',
-      }, sent.sessionId);
+      }, sent.sessionId, { submittedScope: sent.sessionId });
       return;
     }
 
     // Send anyway: the same frame again, now stopping the work first. The
     // message is already on screen from the first attempt, so no second echo.
-    current.setInput('');
-    current.inputValueRef.current = '';
-    current.setAttachedFiles([]);
-    current.setEditingAnchorId(null);
-    if (current.draftScopeRef.current) {
-      writeDraftText(current.draftScopeRef.current, '');
+    if (isOpenFor(current, sent.sessionId)) {
+      current.setInput('');
+      current.inputValueRef.current = '';
+      current.setAttachedFiles([]);
+      current.setEditingAnchorId(null);
+      writeDraftText(sent.sessionId, '');
+    } else if (readDraftText(sent.sessionId) === sent.content) {
+      // The route moved on while the dialog was open: clear only A's own draft.
+      writeDraftText(sent.sessionId, '');
     }
     current.onSessionProcessing?.(sent.sessionId, { statusText: null, canInterrupt: true });
     lastSentRef.current = sent;
@@ -187,7 +203,7 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
     if (original) lastSentRef.current = null;
     if (saved) sessionStorage.removeItem(codexSendKey(sessionId));
     const current = composerRef.current;
-    const selected = current.sessionKeyRef.current === sessionId;
+    const selected = isOpenFor(current, sessionId);
     const laterText = selected ? current.inputValueRef.current : readDraftText(sessionId);
     const restored = [sent.content, laterText].filter((text) => text.trim()).join('\n\n');
     writeDraftText(sessionId, restored);
@@ -206,7 +222,7 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
         return new File([blob], name || storedName, { type: mimeType || blob.type });
       })).then((results) => {
         const latest = composerRef.current;
-        if (latest.sessionKeyRef.current !== sessionId || lastSentRef.current?.sessionId === sessionId) return;
+        if (!isOpenFor(latest, sessionId) || lastSentRef.current?.sessionId === sessionId) return;
         latest.setAttachedFiles((files) => [...results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []), ...files]);
         if (results.some((result) => result.status === 'rejected')) {
           latest.addMessage({ type: 'error', content: t('input.attachmentRejected.restoreFailed', {

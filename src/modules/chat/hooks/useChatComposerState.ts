@@ -696,6 +696,11 @@ export function useChatComposerState({
   // exemption below), so there is one path through the code, not two.
   const triggerCompact = useCallback(() => {
     closeCommandModal();
+    // Checked before "/compact" replaces the draft: the submit below would be
+    // refused anyway, and the draft of the routed session would be lost.
+    if (refuseUnresolvedRouteSession()) {
+      return;
+    }
     setInput('/compact');
     inputValueRef.current = '/compact';
     setTimeout(() => {
@@ -703,7 +708,7 @@ export function useChatComposerState({
         handleSubmitRef.current(createFakeSubmitEvent());
       }
     }, 0);
-  }, [closeCommandModal, setInput]);
+  }, [closeCommandModal, refuseUnresolvedRouteSession, setInput]);
 
   const {
     slashCommands,
@@ -1198,7 +1203,9 @@ export function useChatComposerState({
 
       if (outcome === 'failed') {
         updatePendingSteers((current) => current.filter((candidate) => candidate !== steer));
-        const visible = sessionKeyRef.current === steer.sessionKey;
+        // The route can already show B's draft while A is still bound: only
+        // put the steer into the composer when both name its own session.
+        const visible = sessionKeyRef.current === steer.sessionKey && draftScopeRef.current === steer.sessionKey;
         const later = visible ? inputValueRef.current : readDraftText(steer.sessionKey);
         const restored = [steer.content, later].filter((text) => text.trim()).join('\n\n');
         writeDraftText(steer.sessionKey, restored);
