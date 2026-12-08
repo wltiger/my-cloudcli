@@ -117,13 +117,3 @@ test('scheduling during a route switch cannot use the previous chat', async () =
   assert.equal(harness.schedule.mock.calls.length, 1);
   assert.equal(harness.useScheduledMessages.mock.calls.at(-1)?.[0], 'session-b');
 });
-
-// Fork entry 31: the schedule popover's busy-mode toggle reaches the server.
-test('a scheduled message carries the chosen busy mode', async () => {
-  harness.schedule.mockClear();
-  render(<ChatInterface isActive selectedProject={project} selectedSession={session} ws={null} sendMessage={() => {}} />);
-  const onSchedule = harness.onSchedule as unknown as (date: Date, onBusy: 'interrupt' | 'wait') => Promise<void>;
-  await act(async () => { await onSchedule(new Date('2030-01-01'), 'wait'); });
-  const [request] = harness.schedule.mock.calls.at(-1) as unknown as [{ options: { onBusy?: string } }];
-  assert.equal(request.options.onBusy, 'wait');
-});

@@ -529,7 +529,7 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 
 > **⚠️ v1.37.12 更新（2026-12-08）：upstream 的路由会话检查和草稿归属（#1932）跟 fork 的发送路径并存。** upstream 在路由指向一个还没绑定的会话时拒发（`refuseUnresolvedRouteSession`），输入框的草稿也先跟着路由走（`draftScope = routeSessionId ?? sessionKey ?? …`），所以会有一小段时间路由已经是 B、绑定的还是 A。冲突时：
 > 1. `submitMessage` 保留 fork 的发送结构（先发，服务器拒了才弹窗）。每个 `queueMessage` 调用同时带 fork 的 `waitFor` 和 upstream 的 `{ submittedScope, submittedRevision }`；依赖数组里 `recordSend` 跟 upstream 的 `readInputRevision` / `refuseUnresolvedRouteSession` 放在一起，不加 upstream 的 `t`（fork 的 submit 已经不用它）。
-> 2. `handleScheduleMessage(scheduledFor, onBusy)` = upstream 的检查 + `submitDraftAction`，`options` 里带 fork 的 `onBusy`（由 upstream 的 `chatInterfaceScheduledMessagesSubscribe.test.tsx` 最后一个测试钉住）。
+> 2. `handleScheduleMessage(scheduledFor, onBusy)` = upstream 的检查 + `submitDraftAction`，`options` 里带 fork 的 `onBusy`（由 fork 自有的 `src/modules/chat/tests/chatInterfaceScheduleBusyMode.test.tsx` 钉住；upstream 的 `chatInterfaceScheduledMessagesSubscribe.test.tsx` 除了上面说的那行 mock，保持 upstream 原样）。
 > 3. `useRefusedSend` 只有在已绑定的会话**和**草稿归属都是这个会话时，才算输入框"开着"（`isOpenFor`）；否则 A 被拒的消息写回 A 的草稿，不弹窗。选"排队"保持 `queueMessage` 默认的 `fromComposer: true`，只传 `{ submittedScope: sent.sessionId }`：拒发时消息已经放回了输入框，传 `fromComposer: false` 会让排队成功后消息还留在输入框（再按 Enter 就重复发送），失败时还会翻倍。第 44 条的 Codex 写锁冲突、`handleSteerOutcome` 的插话失败分支用同样的"两者都对上"判断。由 fork 自有的 `src/modules/chat/tests/composerRouteDraftOwnership.test.ts` 钉住。
 > 4. upstream 新加的 `sessionNameSpeech.test.tsx` 跟上面三个测试一样改成 fork 的类型：`streamTimerRef` / `accumulatedStreamRef` 是按会话分开的 Map。
 
