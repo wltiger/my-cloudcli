@@ -198,6 +198,7 @@
       "delete": "删除排队消息",
       "editCannotQueue": "编辑过的消息不能排队：请等后台任务结束后再发送，或选择「仍然发送」。"
     },
+    "routeSessionUnresolved": "这个对话还在加载中。请稍等一下，或从侧边栏重新打开它，然后再发送。",
     "attachmentRejected": {
       "title_one": "{{count}} 个文件无法添加为附件",
       "title_other": "{{count}} 个文件无法添加为附件",
