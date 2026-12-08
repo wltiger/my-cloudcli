@@ -21,6 +21,9 @@ vi.mock('react-i18next', () => ({
     t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key,
   }),
 }));
+// ToolRenderer reaches the workspace barrel through the plugin renderer (upstream #1880), which
+// pulls in the whole app and its i18n setup; the renderer only needs the optional project actions.
+vi.mock('@/modules/project-workspace', () => ({ useOptionalProjectActions: () => null }));
 
 const pickOne: Question = { question: 'Pick one?', header: 'Pick', options: [{ label: 'A' }, { label: 'B' }] };
 const pickTwo: Question = { question: 'Pick two?', header: 'Two', options: [{ label: 'C' }, { label: 'D' }] };
