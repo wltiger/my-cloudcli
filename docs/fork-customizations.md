@@ -80,11 +80,13 @@ Design notes worth keeping: `useChatProseClassName()` is the single funnel for t
 
 ## 7. Remember last session on PWA reopen
 
-**Files:** `src/shared/hooks/useDeviceSettings.ts`, `src/modules/project-workspace/hooks/useProjectsState.ts`
+**Files:** `src/shared/hooks/useDeviceSettings.ts`, `src/modules/project-workspace/hooks/useProjectsState.ts`, `src/modules/project-workspace/tests/projectsStatePwaRestore.test.ts` (fork-owned)
 
 **Why:** An installed PWA always launches into `manifest.json`'s `start_url` ("/"), landing on the empty project picker instead of wherever the user left off.
 
 **On upstream conflict:** Keep mine. Opt-in via `display-mode: standalone` detection — a plain browser tab is unaffected.
+
+**v1.37.12 update (2026-12-08):** when the session the relaunch reopened no longer resolves and no project is selected, the redirect is undone (`navigate('/', { replace: true })`, tracked by `pwaRestoredSessionIdRef`). Otherwise the app sat on a dead `/session/<id>` URL, which also skips the single-project auto-select. Only the id this redirect opened is affected; a stale link the user opened keeps upstream's handling.
 
 ## 8. Version display: build git SHA + timestamp
 
@@ -252,6 +254,8 @@ The rest of the original guidance still holds for the OpenCode half: its runtime
 
 ⚠️ **v1.37.3's own Edit-and-resend / Fork-from-here feature reuses this entry's compaction work.** Upstream's Edit and Fork key off `message.transcriptAnchorId` (the provider's own row id) rather than the backend-computed `anchor` this entry introduced, so the two are mechanistically separate — but OpenCode's side of both is built on the `compaction` part-type branch and the last-compaction scan added here: `buildOpenCodeRewindAnchorIndex`, which now supplies OpenCode's `transcriptAnchorId`, withholds an anchor at or before the boundary exactly as the fork index does. Don't remove the `compaction` branch on the grounds that Compact visibility is "just cosmetic"; Edit and Fork both read it. The redundant four-control footer this note used to describe is gone — entry 23 records how it was consolidated.
 
+**v1.37.12 update (2026-12-08):** `triggerCompact` first calls upstream's `refuseUnresolvedRouteSession()` (#1932), before `/compact` replaces the draft — the same check upstream put on `executeCommand`. Without it, a click while the routed session is still unresolved overwrote that session's draft and then had its submit refused. Keep the check first on conflict; it is pinned by `src/modules/chat/tests/composerRouteDraftOwnership.test.ts` (fork-owned).
+
 ## 23. Fork and Clear: copying a session at a chosen message, and retiring one
 
 ⚠️ **v1.37.7: OpenCode's Fork is retired.** The fork took upstream's OpenCode files whole when upstream's #1698 replaced the OpenCode runtime (see entry 22's note): `opencode-anchors.ts`, `opencode-rewind.ts`, `opencode-serve.ts` and their tests are deleted, `OpenCodeSessionsProvider` is upstream's again (no `forkSession`, no `anchor` stamp), and `opencode.supportsFork` / `rewindRestoresFiles` are `false`. OpenCode's Clear stays (`supportsClear: true` — Clear never touched OpenCode code). The generic anchor-based Fork plumbing on both sides is kept but has no caller until OpenCode v2 is revisited: Claude still stamps `anchor`, but it forks through upstream's route. Everything below about OpenCode is history.
@@ -372,6 +376,8 @@ Verified live end to end against a real OpenCode 1.18.18 session on a git workin
 ✅ **The duplicate-controls problem this note used to describe is resolved (issue [#45](https://github.com/wltiger/my-cloudcli/issues/45)).** v1.37.3 arrived with upstream's own Edit-and-resend / Fork-from-here in the same message footer as this entry's Fork and Rewind, so the footer briefly carried four controls for two gestures, and arming one system while the other was armed silently dropped half the request. A design review settled it per feature rather than keeping both: **Edit is upstream's on every provider** (OpenCode reaches it by reverting provider-side first, entry 22's compaction scan supplying the anchor); **Rewind is retired**, since Edit now does what it did; **Fork is upstream's** wherever the provider can be forked there, with this fork's `/fork-at-anchor` kept only for OpenCode and the choice made client-side on the capability rather than the provider (ADR 0011); and **Clear stays this fork's**, since upstream has no equivalent. What this fork gave up in the trade is recorded where it happened — the scheduled-run permission relay in entry 20, and Fork on assistant messages in the `MessageComponent.tsx` bullet above.
 
 **v1.37.8 update (2026-11-09):** Upstream's new capability fields `supportsSideQuestions` / `supportsSteering` sit after `supportsSessionForking` in `provider-capabilities.service.ts`, beside this entry's four. Watch that file on every merge: antigravity is the last entry, and git pasted upstream's two new opencode fields into it at this sync (fixed by hand). A message steered into a running turn is written as an `attachment` row; `buildClaudeAnchorIndex` skips such rows, so it offers no Fork entry — upstream gives it no edit anchor for the same reason.
+
+**v1.37.12 note (2026-12-08):** upstream still carries its own `handleForkFromMessage` in `ChatInterface.tsx`, and a hunk that touches the lines around it brings it back into a conflict (v1.37.12 added `boundScheduleSessionId` / `scheduledSessionId` just below it). Drop upstream's function and keep `useSessionFork`; keep whatever upstream added next to it.
 
 ## 24. Case-insensitive project path merging on Windows
 
@@ -523,6 +529,12 @@ One known gap, inherited rather than introduced: entry 30's `finally` branch kee
 > 1. Break immediately on `putBack` in the single-session `claimNextDue` loop to prevent a fatal infinite loop when a `wait` message is returned to pending while the session is busy.
 > 2. Added `queuedSending` and included `sessionsSending` in the queued message gate (`isQueuedMessageBlocked`) so queued messages cannot race into the gap between scheduled sends.
 > 3. Preserved fork's full failure recording on `sendClaimedMessage`.
+
+> **⚠️ v1.37.12 update (2026-12-08): upstream's route-session guard and draft ownership (#1932) sit beside the fork's send paths.** Upstream refuses a send while the route names a session the view has not bound yet (`refuseUnresolvedRouteSession`), and the composer's draft now follows the route first (`draftScope = routeSessionId ?? sessionKey ?? …`), so for a moment the route can show B while A is still bound. On conflict:
+> 1. Keep the fork's send structure in `submitMessage` (send first; the dialog opens only on a server refusal). Every `queueMessage` call carries both the fork's `waitFor` and upstream's `{ submittedScope, submittedRevision }`; the dependency list keeps `recordSend` next to upstream's `readInputRevision` / `refuseUnresolvedRouteSession`, and does not take upstream's `t` (the fork's submit no longer calls it).
+> 2. `handleScheduleMessage(scheduledFor, onBusy)` is upstream's guard + `submitDraftAction` with the fork's `onBusy` in `options` (pinned by the last test in the upstream-owned `chatInterfaceScheduledMessagesSubscribe.test.tsx`).
+> 3. `useRefusedSend` counts the composer as open for a session only when the bound session **and** the draft scope both name it (`isOpenFor`); otherwise A's refused message goes into A's draft and no dialog opens. "Queue" keeps `queueMessage`'s default `fromComposer: true` and passes `{ submittedScope: sent.sessionId }`: the refusal already put the message back into the composer, so `fromComposer: false` would leave it there after a successful queue (a second Enter sends it twice) and double it on a failed one. The same both-must-agree check covers entry 44's Codex writer conflict and the failed-steer branch of `handleSteerOutcome`. Pinned by the fork-owned `src/modules/chat/tests/composerRouteDraftOwnership.test.ts`.
+> 4. Upstream's new `sessionNameSpeech.test.tsx` is adapted like the three tests above: `streamTimerRef` / `accumulatedStreamRef` are per-session Maps.
 
 ## 32. The question panel's "Other" answer field is multi-line, and Enter is a line break
 
@@ -732,3 +744,5 @@ The remaining decisions worth restating, each with its reason:
 - **Context usage.** The live and historical context meters read `last_token_usage` and `model_context_window` from the same snapshot. This shows how much of the current context window is occupied.
 
 **Files.** The native App Server transport and question handling live in the [Codex provider](../server/modules/providers/list/codex/). The [WebSocket protocol](architecture/01-websocket-transport.md) describes external turn state, send receipts, and insertion outcomes.
+
+**On upstream conflict (v1.37.12).** In `useChatRealtimeHandlers.ts`'s `permission_request` case keep `codexAsync`, `existing` and the `!existing &&` guard (a re-sent async question must not sound again, and the code below reads both variables); use upstream's sound call, `playSessionNotification({ event: 'attention', sessionId: soundSessionId })`. The composer restores for a writer conflict and a failed steer follow entry 31's v1.37.12 rule: only when the bound session and the draft scope both name the session.

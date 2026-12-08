@@ -86,6 +86,8 @@
 
 **同步官方时怎么办：** 保留我的。通过检测 `display-mode: standalone` 做成 opt-in，普通浏览器标签页不受影响。
 
+**v1.37.12 更新（2026-12-08）：** 重开时自动跳回的会话已经查不到、并且没有选中项目时，撤销这次跳转（`navigate('/', { replace: true })`，用 `pwaRestoredSessionIdRef` 记住是哪个 ID）。否则会停在失效的 `/session/<id>` 上，只有一个项目时也不会自动选中。只处理这次自动跳转打开的 ID；用户自己打开的失效链接仍按 upstream 的方式处理。测试：`src/modules/project-workspace/tests/projectsStatePwaRestore.test.ts`（fork 自有）。
+
 ## 8. 版本号显示 git SHA + 构建时间
 
 **涉及文件：** `vite.config.js`、`src/vite-env.d.ts`、`src/modules/settings/tabs/AboutTab.tsx`、`server/index.ts`
@@ -250,6 +252,8 @@
 
 ⚠️ **v1.37.3 官方自己的 Edit / Fork-from-here 复用了这一条的压缩工作。** 官方的 Edit 和 Fork 认的是 `message.transcriptAnchorId`（provider 自己的行 id），跟这一条引入的、后端算出来的 `anchor` 机制上是两套东西——但 OpenCode 这两个功能都是搭在这里加的 `compaction` part 分支和"最后一次压缩边界"扫描上的：现在给 OpenCode 提供 `transcriptAnchorId` 的 `buildOpenCodeRewindAnchorIndex`，跟 fork 那套索引一样，会在压缩边界及其之前不发锚点。所以别以为"压缩可见只是好看"就把 `compaction` 分支删掉——Edit 和 Fork 都在读它。这条注记原来描述的"消息底下并排四个按钮"的冗余问题已经不存在了，怎么合并掉的记在第 23 条。
 
+**v1.37.12 更新（2026-12-08）：** `triggerCompact` 先调 upstream 的 `refuseUnresolvedRouteSession()`（#1932），再把草稿换成 `/compact`——跟 upstream 给 `executeCommand` 加的检查一样。不加的话，路由里的会话还没加载完时点 Compact，会先覆盖那个会话的草稿，再被拒发。冲突时保持这行检查在最前面；由 `src/modules/chat/tests/composerRouteDraftOwnership.test.ts`（fork 自有）钉住。
+
 ## 23. Fork 与 Clear：从选中的某条消息复制会话，以及把当前会话退役
 
 ⚠️ **v1.37.7：OpenCode 的 Fork 已退役。** 上游 #1698 替换 OpenCode runtime 时，fork 整份采用了上游的 OpenCode 文件（见第 22 条的说明）：`opencode-anchors.ts`、`opencode-rewind.ts`、`opencode-serve.ts` 及其测试已删除，`OpenCodeSessionsProvider` 回到上游版本（没有 `forkSession`，不打 `anchor`），`opencode.supportsFork` / `rewindRestoresFiles` 为 `false`。OpenCode 的 Clear 保留（`supportsClear: true`——Clear 从不碰 OpenCode 代码）。前后端通用的按 anchor Fork 的管道保留，但在重新处理 OpenCode v2 之前没有调用方：Claude 仍会打 `anchor`，但它走上游的 Fork 路由。下文关于 OpenCode 的内容都是历史。
@@ -369,6 +373,8 @@ Anchor 规则是**第三条**具体规则，而且它跟同一个 provider 上�
 ✅ **这条注记原来描述的"按钮重复"问题已经解决（issue [#45](https://github.com/wltiger/my-cloudcli/issues/45)）。** v1.37.3 带来了官方自己的 Edit / Fork-from-here，跟这一条的 Fork 和 Rewind 挤在同一行消息底部，于是同一条消息一度有四个按钮对应两个手势；而且在一条消息上开了 Edit、又在另一条上开了 Rewind 再发送，其中一半会被静默丢掉。一次设计评审按功能逐项定了下来，而不是两套都留：**Edit 全部走官方的**（OpenCode 的做法是先在 provider 侧 revert，锚点由条目 22 的压缩扫描提供）；**Rewind 废弃**，因为 Edit 已经能干它的事；**Fork 凡是 provider 能走官方 fork 的都走官方的**，本 fork 的 `/fork-at-anchor` 只留给 OpenCode，而且判断放在客户端、依据是能力位而不是 provider（ADR 0011）；**Clear 继续是本 fork 的**，官方没有对应物。这笔交易里放弃了什么，各记在发生的地方——定时运行的权限转发在条目 20，assistant 消息上的 Fork 在上面 `MessageComponent.tsx` 那一条。
 
 **v1.37.8 更新（2026-11-09）：** 官方在 `provider-capabilities.service.ts` 里新加的 `supportsSideQuestions` / `supportsSteering` 排在 `supportsSessionForking` 后面，和本条的四个字段并存。每次合并都要盯一下这个文件：antigravity 是最后一个条目，这次同步 git 就把官方给 opencode 加的两个字段贴到了 antigravity 下面（已手动改正）。插进正在跑的回合的消息在 transcript 里是一行 `attachment`；`buildClaudeAnchorIndex` 跳过这种行，所以它上面没有 Fork 入口——官方也出于同样的理由不给它编辑锚点。
+
+**v1.37.12 注记（2026-12-08）：** upstream 的 `ChatInterface.tsx` 里还留着它自己的 `handleForkFromMessage`，只要 upstream 改了它附近的几行，它就会被带进冲突（v1.37.12 在它下面加了 `boundScheduleSessionId` / `scheduledSessionId`）。删掉 upstream 的这个函数、继续用 `useSessionFork`；upstream 在旁边新加的东西照留。
 
 ## 24. Windows 下把大小写不同的重复项目路径合并到一起
 
@@ -520,6 +526,12 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 > 1. 单会话 `claimNextDue` 循环中，一旦消息被 `putBack` 放回立即 `break`，彻底避免因为 busy/refused 导致的致命死循环。
 > 2. 增加 `queuedSending`，并在排队闸门（`isQueuedMessageBlocked`）中检查 `sessionsSending`，杜绝排队消息插队到两轮定时发送之间被强行打断。
 > 3. 完整保留 fork 对 `sendClaimedMessage` 的失败原因记录。
+
+> **⚠️ v1.37.12 更新（2026-12-08）：upstream 的路由会话检查和草稿归属（#1932）跟 fork 的发送路径并存。** upstream 在路由指向一个还没绑定的会话时拒发（`refuseUnresolvedRouteSession`），输入框的草稿也先跟着路由走（`draftScope = routeSessionId ?? sessionKey ?? …`），所以会有一小段时间路由已经是 B、绑定的还是 A。冲突时：
+> 1. `submitMessage` 保留 fork 的发送结构（先发，服务器拒了才弹窗）。每个 `queueMessage` 调用同时带 fork 的 `waitFor` 和 upstream 的 `{ submittedScope, submittedRevision }`；依赖数组里 `recordSend` 跟 upstream 的 `readInputRevision` / `refuseUnresolvedRouteSession` 放在一起，不加 upstream 的 `t`（fork 的 submit 已经不用它）。
+> 2. `handleScheduleMessage(scheduledFor, onBusy)` = upstream 的检查 + `submitDraftAction`，`options` 里带 fork 的 `onBusy`（由 upstream 的 `chatInterfaceScheduledMessagesSubscribe.test.tsx` 最后一个测试钉住）。
+> 3. `useRefusedSend` 只有在已绑定的会话**和**草稿归属都是这个会话时，才算输入框"开着"（`isOpenFor`）；否则 A 被拒的消息写回 A 的草稿，不弹窗。选"排队"保持 `queueMessage` 默认的 `fromComposer: true`，只传 `{ submittedScope: sent.sessionId }`：拒发时消息已经放回了输入框，传 `fromComposer: false` 会让排队成功后消息还留在输入框（再按 Enter 就重复发送），失败时还会翻倍。第 44 条的 Codex 写锁冲突、`handleSteerOutcome` 的插话失败分支用同样的"两者都对上"判断。由 fork 自有的 `src/modules/chat/tests/composerRouteDraftOwnership.test.ts` 钉住。
+> 4. upstream 新加的 `sessionNameSpeech.test.tsx` 跟上面三个测试一样改成 fork 的类型：`streamTimerRef` / `accumulatedStreamRef` 是按会话分开的 Map。
 
 ## 32. 问题面板的「其他」输入是多行的，Enter 是换行
 
@@ -729,3 +741,5 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 - **上下文用量。** 实时和历史上下文用量从同一份快照读取 `last_token_usage` 和 `model_context_window`，用于显示当前上下文窗口的占用情况。
 
 **涉及文件。** 原生 App Server 连接和提问处理位于 [Codex 供应商模块](../server/modules/providers/list/codex/)。外部轮次、发送回执和追加指令结果详见 [WebSocket 协议](architecture/01-websocket-transport.md)。
+
+**同步官方时怎么办（v1.37.12）。** `useChatRealtimeHandlers.ts` 的 `permission_request` 分支里保留 `codexAsync`、`existing` 和 `!existing &&` 判断（重发的异步问题不能再响一次，后面的代码也要用这两个变量）；提示音用 upstream 的 `playSessionNotification({ event: 'attention', sessionId: soundSessionId })`。写锁冲突和插话失败时放回输入框，按第 31 条 v1.37.12 的规则：已绑定的会话和草稿归属都是这个会话才放。
