@@ -131,7 +131,7 @@ flowchart TD
 
   D -->|chat.send| E[resolve session row -> startRun -> providerRuntimeService.run]
   D -->|chat.edit-send| E2[history_truncated -> rewind or resume at the anchor -> same as chat.send]
-  D -->|chat.steer| E3[providerRuntimeService.steer -> chat_steer_accepted, or protocol_error STEER_UNAVAILABLE]
+  D -->|chat.steer| E3[providerRuntimeService.steer -> chat_steer_accepted or protocol_error with messageId]
   D -->|chat.abort| F[providerRuntimeService.abort + synthetic complete]
   D -->|chat.stop-task| F2[providerRuntimeService.stopBackgroundTask]
   D -->|chat.subscribe| G[chat_subscribed ack + attach socket + replay events seq > lastSeq]
@@ -143,8 +143,10 @@ flowchart TD
 
 1. **Unified envelope**: every server-to-client frame carries a `kind` — either a provider `NormalizedMessage` kind or a gateway kind (`chat_subscribed`, `session_upserted`, `loading_progress`, `protocol_error`). There is no second `type`-based protocol.
 2. **Unified terminal lifecycle**: every provider run ends with exactly one `complete` message built by `createCompleteMessage()` (`server/shared/utils.ts`): `{ kind: "complete", sessionId, actualSessionId, exitCode, success, aborted }`. The chat handler emits a synthetic `complete` for runs that crash or get aborted, and the run registry drops duplicate completes.
-3. **Per-run event log**: every live event gets a monotonically increasing `seq`. `chat.subscribe { sessions: [{ sessionId, lastSeq }] }` re-attaches the live stream to the requesting socket (any provider, not just Claude) and replays events with `seq > lastSeq`. If the buffer no longer covers `lastSeq`, the client refreshes over REST.
-4. `chat_subscribed` includes `isProcessing` (replaces `check-session-status`) and `pendingPermissions` (replaces `get-pending-permissions`).
+3. **Per-run event log**. Every buffered run event gets a monotonically increasing `seq`. `chat.subscribe { sessions: [{ sessionId, lastSeq }] }` re-attaches the live stream to the requesting socket and replays events with `seq > lastSeq`. If the buffer no longer covers `lastSeq`, the client refreshes over REST. Session-wide Codex updates can also arrive outside the run log.
+4. **Codex reconnect**. `chat_subscribed` includes `isProcessing`, `pendingPermissions`, and `codexSendResults`. Each recent result carries `{ clientSendId, refused }`. The composer matches its own send ID to restore a draft after a write-lock refusal. For Codex, `externalTurn` marks a round running in the shared daemon and `externalTurnPending` defers an idle decision until CloudCLI finishes checking. The `codex_external_turn` event updates that state while the browser watches the session.
+5. **Codex insertions**. `chat_steer_accepted` acknowledges admission to the turn. `STEER_UNAVAILABLE` queues the message for the next turn, `STEER_FAILED` restores a draft, and `STEER_DELIVERY_UNKNOWN` keeps the message visible for the user to check before sending it again. Each error carries `messageId`.
+6. **Codex questions**. `permission_request` with `context.answerFormat: 'codex-async'` can update an existing `requestId` as an answer is submitted, fails, or has uncertain delivery. `chat.permission-response` can answer after the original turn ends. The gateway sends `permission_resolved` after Codex accepts the answer or the user confirms dismissal.
 
 ## `/shell` Terminal Flow
 

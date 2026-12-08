@@ -5,7 +5,7 @@ import { afterEach, beforeEach, test, vi } from 'vitest';
 
 import '@/modules/i18n';
 import { useChatComposerState } from '@/modules/chat/hooks/useChatComposerState';
-import { notifyBackgroundWorkRefused, notifyRunSettled } from '@/modules/chat/utils/backgroundWorkRefusal';
+import { notifyBackgroundWorkRefused, notifyCodexWriterRefused, notifyRunSettled } from '@/modules/chat/utils/backgroundWorkRefusal';
 import { clearQueuedMessage, readDraftText, readQueuedMessage, writeDraftText } from '@/shared/chatDrafts';
 import type * as ChatDrafts from '@/shared/chatDrafts';
 import type { BackgroundSendChoice, PermissionMode, Project, ProjectSession, SessionActivityMap } from '@/shared/types';
@@ -54,14 +54,14 @@ const backgroundOnly: SessionActivityMap = new Map([[
 
 const uploads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/assets/files'));
 
-const render = (processingSessions: SessionActivityMap, isLoading = false) => {
-  const sent: Array<{ type: string; interruptBackground?: boolean }> = [];
+const render = (processingSessions: SessionActivityMap, isLoading = false, provider: 'claude' | 'codex' = 'claude') => {
+  const sent: Array<{ type: string; interruptBackground?: boolean; clientSendId?: string }> = [];
   const view = renderHook(({ session }: { session: ProjectSession }) =>
     useChatComposerState({
       selectedProject: PROJECT,
       selectedSession: session,
       currentSessionId: session.id,
-      provider: 'claude',
+      provider,
       permissionMode: 'default',
       cyclePermissionMode: () => undefined,
       resolvePermissionModeForProvider: () => 'default' as PermissionMode,
@@ -73,7 +73,7 @@ const render = (processingSessions: SessionActivityMap, isLoading = false) => {
       processingSessions,
       canAbortSession: false,
       tokenBudget: null,
-      sendMessage: (message) => { sent.push(message as { type: string; interruptBackground?: boolean }); },
+      sendMessage: (message) => { sent.push(message as (typeof sent)[number]); },
       scrollToBottom: () => undefined,
       addMessage: () => undefined,
       setIsUserScrolledUp: () => undefined,
@@ -106,6 +106,9 @@ const answer = async (view: View, choice: BackgroundSendChoice) => {
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (String(url).endsWith('/api/assets/files/notes.txt')) {
+      return new Response('notes', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+    }
     if (String(url).includes('/api/assets/files')) {
       return new Response(JSON.stringify({ attachments: [UPLOADED] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
@@ -127,6 +130,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 test('an ordinary send over background work asks nothing and does not ask the server to stop the work', async () => {
@@ -359,6 +363,40 @@ test('a refusal for another session leaves the composer alone', async () => {
 
   assert.equal(view.result.current.input, '');
   assert.equal(view.result.current.backgroundSendPrompt, null);
+});
+
+test('a timed-out Codex writer conflict puts the send back ahead of text typed since', async () => {
+  const { view, sends } = render(new Map());
+  await act(async () => { view.result.current.setInput('original send'); });
+  await submit(view);
+  await act(async () => { view.result.current.setInput('new draft'); });
+  await act(async () => { notifyCodexWriterRefused('session-1'); });
+
+  assert.equal(sends().length, 1);
+  assert.equal(view.result.current.input, 'original send\n\nnew draft');
+  assert.equal(readDraftText('session-1'), 'original send\n\nnew draft');
+});
+
+test('a reloaded composer restores only its own refused Codex message', async () => {
+  const { view, sends } = render(new Map(), false, 'codex');
+  await act(async () => {
+    view.result.current.setInput('sent before reload');
+    view.result.current.setAttachedFiles([new File(['notes'], 'notes.txt', { type: 'text/plain' })]);
+  });
+  await submit(view);
+  const clientSendId = sends()[0]?.clientSendId;
+  assert.ok(clientSendId);
+  view.unmount();
+
+  const reloaded = render(new Map(), false, 'codex');
+  await act(async () => { reloaded.view.result.current.setInput('typed after reload'); });
+  await act(async () => { notifyCodexWriterRefused('session-1', 'different-send'); });
+  assert.equal(reloaded.view.result.current.input, 'typed after reload');
+  await act(async () => { notifyCodexWriterRefused('session-1', clientSendId); });
+  await act(async () => { notifyCodexWriterRefused('session-1', clientSendId); });
+  assert.equal(reloaded.view.result.current.input, 'sent before reload\n\ntyped after reload');
+  await waitFor(() => assert.deepEqual(reloaded.view.result.current.attachedFiles.map((file) => file.name), ['notes.txt']));
+  assert.deepEqual(reloaded.sends(), []);
 });
 
 test('a session with nothing in the background sends without asking', async () => {

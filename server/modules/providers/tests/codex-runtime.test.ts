@@ -6,6 +6,7 @@ import { Codex } from '@openai/codex-sdk';
 import type { Thread, ThreadOptions } from '@openai/codex-sdk';
 
 import { codexRuntime } from '@/modules/providers/list/codex/codex-runtime.provider.js';
+import { providerTokenUsageService } from '@/modules/providers/services/provider-token-usage.service.js';
 import type { ProviderRuntimeContext } from '@/shared/index.js';
 
 for (const resumed of [false, true]) {
@@ -57,6 +58,43 @@ for (const resumed of [false, true]) {
     });
   }
 }
+
+test('Codex SDK reads context usage from the native thread after its stream closes', async (t) => {
+  let closed = false;
+  const observed: { kind?: string; text?: string; tokenBudget?: { used: number; total: number } }[] = [];
+  const thread = {
+    id: 'native-thread',
+    async runStreamed() {
+      return { events: (async function* () {
+        yield { type: 'turn.completed', usage: { input_tokens: 860_313, output_tokens: 2_954 } };
+        closed = true;
+      })() };
+    },
+  } as unknown as Thread;
+  t.mock.method(Codex.prototype, 'resumeThread', () => thread);
+  t.mock.method(providerTokenUsageService, 'getCodexThreadUsage', async (threadId: string, sessionId?: string) => {
+    assert.equal(closed, true);
+    assert.equal(threadId, 'native-thread');
+    assert.equal(sessionId, 'app-session');
+    return { used: 100_369, total: 475_000, inputTokens: 100_068, outputTokens: 301, breakdown: { input: 100_068, output: 301 } };
+  });
+
+  await codexRuntime.run('continue', { sessionId: 'app-session' }, {
+    isWebSocketWriter: true,
+    send: (message) => observed.push(message as typeof observed[number]),
+  }, {
+    resolveProviderSessionId: () => 'native-thread',
+    resolveResumeModel: async () => undefined,
+    getProviderModels: async () => ({ OPTIONS: [], DEFAULT: '' }),
+    normalizeMessage: () => [],
+    isProviderInstalled: async () => true,
+  });
+
+  const budget = observed.find((message) => message.text === 'token_budget')?.tokenBudget;
+  assert.equal(budget?.used, 100_369);
+  assert.equal(budget?.total, 475_000);
+  assert.equal(observed.at(-1)?.kind, 'complete');
+});
 
 for (const command of ['', '  \n\t']) {
   test(`Codex supplies a prompt for an image-only turn (${JSON.stringify(command)})`, async (t) => {

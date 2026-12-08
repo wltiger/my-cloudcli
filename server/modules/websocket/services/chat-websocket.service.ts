@@ -22,14 +22,16 @@ import {
 import type {
   AnyRecord,
   AuthenticatedWebSocketRequest,
+  CodexInputAdmission,
   LLMProvider,
+  NormalizedMessage,
   ProviderPermissionDecision,
   ProviderRuntimeWriter,
   SideQuestion,
   SideQuestionEvent,
   SideQuestionRuntime,
 } from '@/shared/types.js';
-import { parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/utils.js';
+import { AppError, createNormalizedMessage, parseIncomingJsonObject, SIDE_QUESTION_ID_PATTERN } from '@/shared/utils.js';
 
 /**
  * Trust boundary for client-supplied image attachments: chat.send options come
@@ -86,6 +88,7 @@ export type ProviderRuntimeGateway = SideQuestionRuntime & {
   stopBackgroundTask(provider: LLMProvider, sessionId: string, taskId: string): Promise<boolean>;
   /** Delivers a message into the session's running turn; false when no turn can take it. */
   steer(provider: LLMProvider, sessionId: string, command: string, options: AnyRecord): Promise<boolean>;
+  hasExternalTurn?(provider: LLMProvider, sessionId: string): Promise<boolean>;
   /** Whether a provider runtime still holds background work for the session after its turn ended. */
   hasBackgroundWork(sessionId: string): boolean;
   resolveToolApproval(requestId: string, payload: ProviderPermissionDecision): void;
@@ -251,7 +254,7 @@ async function dispatchRun(
   dependencies: ChatWebSocketDependencies,
   extraRuntimeOptions: AnyRecord = {},
   beforeRun?: (run: NonNullable<ReturnType<typeof chatRunRegistry.startRun>>) => void | Promise<void>,
-): Promise<{ started: boolean; error: string | null; refused?: boolean }> {
+): Promise<{ started: boolean; error: string | null; refused?: boolean; codexThreadBusy?: boolean }> {
   const provider = session.provider as LLMProvider;
 
   const run = chatRunRegistry.startRun({
@@ -260,6 +263,9 @@ async function dispatchRun(
     providerSessionId: session.provider_session_id,
     connection: ws,
     userId,
+    clientSendId: provider === 'codex' && typeof data.clientSendId === 'string' && UUID_PATTERN.test(data.clientSendId)
+      ? data.clientSendId
+      : undefined,
   });
 
   if (!run) {
@@ -277,6 +283,21 @@ async function dispatchRun(
   const clientOptions = (data.options ?? {}) as AnyRecord;
   const command = typeof data.content === 'string' ? data.content : '';
 
+  // A Codex question can be answered after its original turn has completed.
+  // Admit that answer through the same run registry as a normal chat send.
+  const onCodexQuestionReply = async (text: string): Promise<CodexInputAdmission | false> => {
+    const latestSession = sessionsDb.getSessionById(sessionId);
+    if (!latestSession || chatRunRegistry.isProcessing(sessionId)) return false;
+    return new Promise((resolve) => {
+      void dispatchRun(null, userId, sessionId, latestSession, {
+        content: text,
+        options: { model: clientOptions.model, effort: clientOptions.effort, permissionMode: clientOptions.permissionMode },
+      }, dependencies, { onCodexInputAdmission: resolve, codexInteractiveBrowser: true }).then(
+        () => resolve(false), () => resolve(false),
+      );
+    });
+  };
+
   const uniqueAttachments = readVerifiedAttachments(clientOptions);
 
   // The provider runtimes receive the stable app session id. When their
@@ -288,6 +309,12 @@ async function dispatchRun(
   const runtimeOptions: AnyRecord = {
     ...clientOptions,
     ...extraRuntimeOptions,
+    ...(provider === 'codex' ? {
+      onCodexQuestionReply,
+      onCodexQuestionEvent: (event: NormalizedMessage) => chatRunRegistry.publishToSession(sessionId, event),
+      codexInteractiveBrowser: extraRuntimeOptions.codexInteractiveBrowser ?? Boolean(ws),
+      useSharedCodex: true,
+    } : {}),
     // Attachments are re-validated server-side: only direct children of the
     // global upload store may reach provider runtimes or their file tools.
     attachments: uniqueAttachments,
@@ -329,7 +356,12 @@ async function dispatchRun(
 
   // `refused`: the runtime turned the prompt away because the process holding
   // the session's background work could not take it (see the run registry).
-  return { started: true, error: failure, refused: run.refusedBackgroundWork };
+  return {
+    started: true,
+    error: run.codexThreadBusy ? 'This Codex session is still open in another process.' : failure,
+    refused: run.refusedBackgroundWork,
+    ...(run.codexThreadBusy ? { codexThreadBusy: true } : {}),
+  };
 }
 
 /**
@@ -642,13 +674,28 @@ async function handleChatSteer(
   }
 
   const run = chatRunRegistry.getRun(sessionId);
-  const steered = run?.status === 'running'
-    ? await dependencies.runtime.steer(provider, sessionId, content, {
-      images: attachments.filter(isImageAttachmentDescriptor),
-      files: attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor)),
-      messageId,
-    })
-    : false;
+  const images = attachments.filter(isImageAttachmentDescriptor);
+  const files = attachments.filter((descriptor) => !isImageAttachmentDescriptor(descriptor));
+  const reportUnconfirmed = () => sendProtocolError(ws, 'STEER_DELIVERY_UNKNOWN',
+    'Codex may have received the message. Check the conversation before sending it again.', sessionId, { messageId });
+  let steered: boolean;
+  try {
+    steered = (run?.status === 'running' || provider === 'codex') && await dependencies.runtime.steer(provider, sessionId, content, {
+      images, files, messageId,
+      ...(provider === 'codex' ? {
+        cwd: resolved.session.project_path ?? undefined,
+        onUncertain: reportUnconfirmed,
+        onDelivered: () => chatRunRegistry.publishToSession(sessionId, createNormalizedMessage({
+          kind: 'text', role: 'user', provider, sessionId, id: messageId, content, images, files,
+        })),
+      } : {}),
+    });
+  } catch (error) {
+    if (provider !== 'codex') throw error;
+    if (error instanceof AppError && error.code === 'CODEX_RPC_UNCONFIRMED') reportUnconfirmed();
+    else sendProtocolError(ws, 'STEER_FAILED', error instanceof Error ? error.message : String(error), sessionId, { messageId });
+    return;
+  }
 
   if (!steered) {
     sendProtocolError(
@@ -802,7 +849,8 @@ async function handleChatStopTask(
 function handleChatSubscribe(
   ws: WebSocket,
   data: AnyRecord,
-  dependencies: ChatWebSocketDependencies
+  dependencies: ChatWebSocketDependencies,
+  externalSessions: ReadonlyMap<string, boolean | undefined>,
 ): void {
   const targets = Array.isArray(data.sessions) ? data.sessions : [];
 
@@ -825,6 +873,7 @@ function handleChatSubscribe(
 
     const run = chatRunRegistry.getRun(sessionId);
     const isProcessing = chatRunRegistry.isProcessing(sessionId);
+    const externalTurn = !isProcessing && externalSessions.get(sessionId) === true;
 
     // Future live events for this run should land on the socket that asked —
     // this is what makes mid-stream page refreshes work for all providers.
@@ -846,7 +895,10 @@ function handleChatSubscribe(
     sendJson(ws, {
       kind: 'chat_subscribed',
       sessionId,
-      isProcessing,
+      isProcessing: isProcessing || externalTurn,
+      externalTurn,
+      externalTurnPending: !isProcessing && externalSessions.has(sessionId) && externalSessions.get(sessionId) === undefined,
+      codexSendResults: chatRunRegistry.getCodexSendResults(sessionId),
       // Orthogonal to `isProcessing`, and carried on the ack because that is the
       // one frame a client is guaranteed after a reload or a reconnect — the
       // `session_background_work` deltas it missed while away are gone.
@@ -873,13 +925,14 @@ function handleChatSubscribe(
  * pending approval resolver (Claude is the only provider with interactive
  * approvals today, but the message is intentionally provider-neutral).
  */
-function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDependencies): void {
+function handlePermissionResponse(data: AnyRecord, dependencies: ChatWebSocketDependencies, userId: string | number | null): void {
   if (typeof data.requestId !== 'string' || data.requestId.length === 0) {
     return;
   }
 
   dependencies.runtime.resolveToolApproval(data.requestId, {
     allow: Boolean(data.allow),
+    userId,
     updatedInput: data.updatedInput,
     message: typeof data.message === 'string' ? data.message : undefined,
     rememberEntry: data.rememberEntry,
@@ -936,7 +989,7 @@ export async function runDetachedChatTurn(
     interruptBackground?: boolean;
   },
   dependencies: ChatWebSocketDependencies,
-): Promise<{ started: boolean; error: string | null; refused?: boolean }> {
+): Promise<{ started: boolean; error: string | null; refused?: boolean; codexThreadBusy?: boolean }> {
   const session = sessionsDb.getSessionById(input.sessionId);
   if (!session) {
     return { started: false, error: 'The session no longer exists.' };
@@ -990,6 +1043,30 @@ export function handleChatConnection(
   connectedClients.add(ws);
 
   const userId = readRequestUserId(request);
+  let externalSessions = new Map<string, boolean | undefined>();
+  let externalTimer: ReturnType<typeof setInterval> | undefined;
+  let checkingExternal = false;
+  const checkExternal = async () => {
+    if (checkingExternal || !dependencies.runtime.hasExternalTurn) return;
+    checkingExternal = true;
+    const watched = externalSessions;
+    try {
+      await Promise.all(Array.from(watched, async ([sessionId, wasActive]) => {
+        if (chatRunRegistry.isProcessing(sessionId)) {
+          watched.set(sessionId, false);
+          return;
+        }
+        const active = await dependencies.runtime.hasExternalTurn?.('codex', sessionId) === true;
+        if (watched !== externalSessions || chatRunRegistry.isProcessing(sessionId) || active === wasActive) return;
+        watched.set(sessionId, active);
+        sendJson(ws, { kind: 'codex_external_turn', sessionId, active, refreshHistory: wasActive === true });
+      }));
+    } catch (error) {
+      console.error('[Chat] Could not read the external Codex turn state', error);
+    } finally {
+      checkingExternal = false;
+    }
+  };
 
   ws.on('message', async (rawMessage) => {
     try {
@@ -1021,10 +1098,26 @@ export function handleChatConnection(
           await handleChatStopTask(ws, data, dependencies);
           return;
         case 'chat.subscribe':
-          handleChatSubscribe(ws, data, dependencies);
+          if (dependencies.runtime.hasExternalTurn && Array.isArray(data.sessions)) {
+            const targets = new Map<string, boolean | undefined>();
+            for (const target of data.sessions) {
+              const sessionId = typeof target?.sessionId === 'string' ? target.sessionId.trim() : '';
+              if (sessionId && sessionsDb.getSessionById(sessionId)?.provider === 'codex') {
+                targets.set(sessionId, externalSessions.get(sessionId));
+              }
+            }
+            externalSessions = targets;
+            if (externalTimer) clearInterval(externalTimer);
+            if (targets.size > 0) {
+              externalTimer = setInterval(() => void checkExternal(), 2_000);
+              externalTimer.unref?.();
+              void checkExternal();
+            }
+          }
+          handleChatSubscribe(ws, data, dependencies, externalSessions);
           return;
         case 'chat.permission-response':
-          handlePermissionResponse(data, dependencies);
+          handlePermissionResponse(data, dependencies, userId);
           return;
         default:
           sendProtocolError(ws, 'UNKNOWN_MESSAGE_TYPE', `Unknown message type "${messageType}".`);
@@ -1038,6 +1131,8 @@ export function handleChatConnection(
   });
 
   ws.on('close', () => {
+    if (externalTimer) clearInterval(externalTimer);
+    externalSessions = new Map();
     console.log('[INFO] Chat client disconnected');
     connectedClients.delete(ws);
   });

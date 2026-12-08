@@ -13,10 +13,12 @@ import type { BackgroundTaskSummary } from '@/shared/types.js';
 
 async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
+  const previousCodexHome = process.env.CODEX_HOME;
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), 'sessions-service-db-'));
 
   closeConnection();
   process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
+  process.env.CODEX_HOME = tempDirectory;
   await initializeDatabase();
 
   try {
@@ -28,6 +30,8 @@ async function withIsolatedDatabase(runTest: () => void | Promise<void>): Promis
     } else {
       process.env.DATABASE_PATH = previousDatabasePath;
     }
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousCodexHome;
     await rm(tempDirectory, { recursive: true, force: true });
   }
 }
@@ -303,6 +307,27 @@ const task = (taskId: string, startedAt: number): BackgroundTaskSummary => ({
   taskType: 'local_agent',
   description: `Task ${taskId}`,
   startedAt,
+});
+
+test('the running-session snapshot keeps terminal Codex turns available for steering', async () => {
+  await withIsolatedDatabase(async () => {
+    sessionsDb.createAppSession('terminal-session', 'codex', '/tmp/running-project');
+    sessionsDb.assignProviderSessionId('terminal-session', 'native-thread');
+    let running = true;
+    await withClaudeCliRegistry([], () => withProviders({
+      codex: {
+        run: async () => undefined,
+        abort: () => false,
+        listExternalRuns: async () => running ? [{ providerSessionId: 'native-thread', startedAt: 1 }] : [],
+      },
+    }, async () => {
+      const expected = [{ sessionId: 'terminal-session', provider: 'codex', startedAt: 1, lastSeq: 0, canInterrupt: false }];
+      assert.deepEqual(await sessionsService.listRunningSessions(), expected);
+      assert.deepEqual(await sessionsService.listRunningSessions(), expected);
+      running = false;
+      assert.deepEqual(await sessionsService.listRunningSessions(), []);
+    }));
+  });
 });
 
 test('running sessions list a session whose background work outlived its turn', { concurrency: false }, async () => {

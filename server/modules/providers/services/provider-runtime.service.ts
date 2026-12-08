@@ -108,8 +108,14 @@ export function createProviderRuntimeService(
 
     async steer(providerName: LLMProvider, sessionId: string, command: string, options: AnyRecord): Promise<boolean> {
       // A runtime that cannot write into a running turn has nothing to steer.
-      const { runtime } = dependencies.resolveProvider(providerName);
-      return Boolean(await runtime.steer?.(sessionId, command, options));
+      const provider = dependencies.resolveProvider(providerName);
+      return Boolean(await provider.runtime.steer?.(sessionId, command, options, createRuntimeContext(provider)));
+    },
+
+    async hasExternalTurn(providerName: LLMProvider, sessionId: string): Promise<boolean> {
+      const nativeId = dependencies.resolveProviderSessionId(sessionId);
+      if (!nativeId) return false;
+      return await dependencies.resolveProvider(providerName).runtime.hasExternalTurn?.(nativeId) ?? false;
     },
 
     hasBackgroundWork(sessionId: string): boolean {

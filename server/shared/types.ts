@@ -586,6 +586,8 @@ export type NormalizedMessage = {
    * the live events they missed across websocket reconnects.
    */
   seq?: number;
+  /** Identifies the browser's original Codex send when reporting its disposition. */
+  clientSendId?: string;
   role?: 'user' | 'assistant';
   content?: string;
   /**
@@ -896,6 +898,8 @@ export type ProviderRuntimeWriter = {
 
 export type ProviderPermissionDecision = {
   allow: boolean;
+  /** Authenticated user who submitted the decision, when sent from chat. */
+  userId?: string | number | null;
   updatedInput?: unknown;
   message?: string;
   rememberEntry?: unknown;
@@ -905,6 +909,16 @@ export type ProviderRuntimePermissionGateway = {
   resolve(requestId: string, decision: ProviderPermissionDecision): void;
   listPending(sessionId: string): unknown[];
 };
+
+/** Codex transports use the same App Server JSON-RPC operations over a private process or the local daemon. Listener registrations return their unsubscribe functions. */
+export type CodexAppServerConnection = {
+  call: (method: string, params: unknown) => Promise<unknown>;
+  onNotification: (handler: (method: string, params: unknown) => void) => () => void;
+  onExit: (handler: (reason: string) => void) => () => void;
+};
+
+/** A Codex input was acknowledged, or the transport failed after sending and its delivery is unknown. */
+export type CodexInputAdmission = 'accepted' | 'uncertain';
 
 /**
  * Provider-scoped application capabilities supplied to a runtime for one run.

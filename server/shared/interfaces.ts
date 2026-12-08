@@ -79,7 +79,11 @@ export interface IProviderRuntime {
    * can still take it; the caller then sends it as an ordinary new turn. Only
    * a runtime that keeps its CLI's input open during a turn implements this.
    */
-  steer?(sessionId: string, command: string, options: AnyRecord): Promise<boolean>;
+  steer?(sessionId: string, command: string, options: AnyRecord, context: ProviderRuntimeContext): Promise<boolean>;
+  /** Reports an active native turn outside CloudCLI's own run registry. */
+  hasExternalTurn?(providerSessionId: string): Promise<boolean>;
+  /** Lists active native turns by provider session id for the running-session snapshot. */
+  listExternalRuns?(): Promise<Array<{ providerSessionId: string; startedAt: number }>>;
 }
 
 /**

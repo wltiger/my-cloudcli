@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { api } from '@/shared/api';
 import { readDraftText, writeDraftText } from '@/shared/chatDrafts';
 import type {
   BackgroundSendChoice,
+  ChatAttachment,
   ChatMessage,
   MarkSessionProcessing,
   QueuedDraft,
@@ -12,7 +14,7 @@ import type {
   SessionActivityMap,
 } from '@/shared/types';
 import { describeBackgroundTask, ownBackgroundTasks } from '@/modules/chat/utils/backgroundTasks';
-import { subscribeBackgroundWorkRefused, subscribeRunSettled } from '@/modules/chat/utils/backgroundWorkRefusal';
+import { subscribeBackgroundWorkRefused, subscribeCodexWriterRefused, subscribeRunSettled } from '@/modules/chat/utils/backgroundWorkRefusal';
 
 /**
  * A sent message as the server received it, kept so a refusal can re-send it
@@ -22,6 +24,7 @@ import { subscribeBackgroundWorkRefused, subscribeRunSettled } from '@/modules/c
  */
 export type RefusableSend = {
   sessionId: string;
+  clientSendId?: string;
   frameType: 'chat.send' | 'chat.edit-send';
   anchorId: string | null;
   content: string;
@@ -31,13 +34,28 @@ export type RefusableSend = {
   options: QueuedSendOptions;
 };
 
+// A reload keeps this tab's send receipt. The server's result must match its id before it restores anything.
+const codexSendKey = (sessionId: string) => `cloudcli:codex-send:${sessionId}`;
+
+function readCodexSend(sessionId: string, clientSendId?: string): RefusableSend | null {
+  if (!clientSendId) return null;
+  try {
+    const raw = sessionStorage.getItem(codexSendKey(sessionId));
+    if (!raw) return null;
+    const sent = JSON.parse(raw) as RefusableSend;
+    return sent.clientSendId === clientSendId ? sent : null;
+  } catch {
+    return null;
+  }
+}
+
 type RefusedSendComposer = {
   sessionKeyRef: MutableRefObject<string | null>;
   processingSessionsRef: MutableRefObject<SessionActivityMap | undefined>;
   draftScopeRef: MutableRefObject<string | null>;
   inputValueRef: MutableRefObject<string>;
   setInput: (value: string) => void;
-  setAttachedFiles: (files: File[]) => void;
+  setAttachedFiles: (files: File[] | ((current: File[]) => File[])) => void;
   setEditingAnchorId: (anchorId: string | null) => void;
   askBeforeSendingOverBackgroundWork: (work: string[]) => Promise<BackgroundSendChoice>;
   askSideQuestionAndClear: (sessionId: string | null, text: string) => void;
@@ -153,14 +171,61 @@ export function useRefusedSend(composer: RefusedSendComposer): { recordSend: (se
     void answerRefusal(sent);
   }), [answerRefusal]);
 
-  useEffect(() => subscribeRunSettled((sessionId) => {
-    if (lastSentRef.current?.sessionId === sessionId) {
+  useEffect(() => subscribeRunSettled((sessionId, clientSendId) => {
+    if (lastSentRef.current?.sessionId === sessionId && lastSentRef.current.clientSendId === clientSendId) {
       lastSentRef.current = null;
     }
+    if (readCodexSend(sessionId, clientSendId)) sessionStorage.removeItem(codexSendKey(sessionId));
   }), []);
+
+  useEffect(() => subscribeCodexWriterRefused((sessionId, clientSendId) => {
+    const inMemory = lastSentRef.current;
+    const original = inMemory?.sessionId === sessionId && inMemory.clientSendId === clientSendId ? inMemory : null;
+    const saved = readCodexSend(sessionId, clientSendId);
+    const sent = original ?? saved;
+    if (!sent) return;
+    if (original) lastSentRef.current = null;
+    if (saved) sessionStorage.removeItem(codexSendKey(sessionId));
+    const current = composerRef.current;
+    const selected = current.sessionKeyRef.current === sessionId;
+    const laterText = selected ? current.inputValueRef.current : readDraftText(sessionId);
+    const restored = [sent.content, laterText].filter((text) => text.trim()).join('\n\n');
+    writeDraftText(sessionId, restored);
+    if (!selected) return;
+    current.setInput(restored);
+    current.inputValueRef.current = restored;
+    current.setAttachedFiles((files) => [...sent.files, ...files]);
+    if (!laterText.trim()) current.setEditingAnchorId(sent.anchorId);
+    if (!original && sent.uploadedAttachments.length > 0) {
+      void Promise.allSettled((sent.uploadedAttachments as ChatAttachment[]).map(async ({ path, name, mimeType }) => {
+        const storedName = path?.split(/[\\/]/).pop();
+        if (!storedName) throw new Error('Missing attachment path');
+        const response = await api.assets.file(storedName);
+        if (!response.ok) throw new Error('Could not load attachment');
+        const blob = await response.blob();
+        return new File([blob], name || storedName, { type: mimeType || blob.type });
+      })).then((results) => {
+        const latest = composerRef.current;
+        if (latest.sessionKeyRef.current !== sessionId || lastSentRef.current?.sessionId === sessionId) return;
+        latest.setAttachedFiles((files) => [...results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []), ...files]);
+        if (results.some((result) => result.status === 'rejected')) {
+          latest.addMessage({ type: 'error', content: t('input.attachmentRejected.restoreFailed', {
+            defaultValue: 'Could not restore some attachments. Attach them again before resending.',
+          }), timestamp: new Date() });
+        }
+      });
+    }
+  }), [t]);
 
   const recordSend = useCallback((sent: RefusableSend) => {
     lastSentRef.current = sent;
+    if (sent.clientSendId) {
+      try {
+        sessionStorage.setItem(codexSendKey(sent.sessionId), JSON.stringify({ ...sent, files: [] }));
+      } catch {
+        // The live composer still has the files when browser storage is unavailable.
+      }
+    }
   }, []);
 
   return { recordSend };

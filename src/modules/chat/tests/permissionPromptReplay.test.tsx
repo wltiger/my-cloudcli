@@ -89,6 +89,20 @@ test('an unanswered request stays pending through a resolution for another id', 
   assert.equal(pending[0].requestId, 'req-open');
 });
 
+test('the end of a turn leaves a Codex async question available for a later answer', () => {
+  const { dispatch, getPending } = renderHandlers();
+  dispatch(requestEvent('blocking-question', 1));
+  dispatch({
+    ...requestEvent('async-question', 2),
+    context: { answerFormat: 'codex-async' },
+  } as ServerEvent);
+  dispatch({ kind: 'complete', sessionId: 'viewed-session', seq: 3 } as ServerEvent);
+
+  assert.deepEqual(getPending().map(({ requestId }) => requestId), ['async-question']);
+  dispatch(resolvedEvent('async-question', 4));
+  assert.deepEqual(getPending(), []);
+});
+
 test('a prompt replayed after a refresh keeps the context its panel reads', () => {
   const { dispatch, getPending } = renderHandlers();
 

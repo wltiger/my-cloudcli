@@ -96,6 +96,19 @@ test('a session can be idle and still reported as holding background work', () =
   assert.deepEqual(idle, ['viewed-session']);
 });
 
+test('a reconnect waits for the external Codex state before declaring the session idle', () => {
+  const { dispatch, processing, idle } = renderHandlers();
+
+  dispatch({ kind: 'chat_subscribed', sessionId: 'viewed-session', isProcessing: false, externalTurnPending: true } as unknown as ServerEvent);
+  assert.deepEqual(idle, []);
+
+  dispatch({ kind: 'codex_external_turn', sessionId: 'viewed-session', active: true } as unknown as ServerEvent);
+  assert.deepEqual(processing, ['viewed-session']);
+
+  dispatch({ kind: 'codex_external_turn', sessionId: 'viewed-session', active: false, refreshHistory: true } as unknown as ServerEvent);
+  assert.deepEqual(idle, ['viewed-session']);
+});
+
 test('an ack without background work reports the hold as finished', () => {
   const { dispatch, backgroundWork } = renderHandlers();
 

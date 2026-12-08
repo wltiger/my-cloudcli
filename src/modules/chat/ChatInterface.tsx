@@ -694,6 +694,7 @@ function ChatInterface({
           onSendMenuChoice={handleSendMenuChoice}
           supportsSteering={supportsSteering}
           pendingSteers={pendingSteers}
+          onRestoreSteer={(steer) => handleSteerOutcome(steer.sessionKey, steer.messageId, 'failed')}
           attachedFiles={attachedFiles}
           onRemoveAttachment={(index) =>
             setAttachedFiles((previous) =>

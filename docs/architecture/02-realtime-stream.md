@@ -326,11 +326,13 @@ feeds it. It is written in exactly four places:
 | --- | --- |
 | The composer sends | `markSessionProcessing(sessionId, { statusText: null, canInterrupt: true })`, before the frame goes out |
 | `chat_subscribed` with `isProcessing` | Marks processing — this is the authoritative answer after a reload |
-| `chat_subscribed` idle | Deletes the entry, **unless** a newer local request started after the subscribe was sent. That guard is `ifStartedBefore`, compared against `startedAt` |
-| `complete` or `protocol_error` | Deletes the entry |
+| `chat_subscribed` idle | Deletes the entry once external status is known, subject to `ifStartedBefore` protecting newer local sends. `externalTurnPending` means the Codex daemon check is still in progress |
+| `codex_external_turn` | Tracks a terminal turn in the shared daemon. The periodic `/api/providers/sessions/running` response also includes active native Codex turns, so the browser keeps the insertion action available |
+| `complete` or `protocol_error` | Generally clears processing. Codex insertion outcomes update the identified message card or draft without clearing the active turn |
 
-The `complete` branch runs in a fixed order: flush and finalise streaming text, delete the
-busy entry, clear pending permissions for the viewed session, then branch on outcome.
+On `complete`, the client flushes streaming text, updates processing state, and keeps
+unanswered Codex async questions for the viewed session. The completion outcome controls
+notifications and the refresh described below.
 
 | Outcome | Signal | What the client does |
 | --- | --- | --- |
@@ -374,8 +376,14 @@ change, and do not assume the status text you see in the UI came from it.
 Claude and OpenCode have interactive tool approvals. Claude's runtime's `canUseTool`
 callback emits `permission_request` with a `requestId` and blocks until the client answers
 with `chat.permission-response`. When an answer arrives it emits `permission_resolved`
-with the same id; if the run ends or the request times out it emits `permission_cancelled`
-instead.
+with the same ID. A run ending or a request timing out emits `permission_cancelled`.
+
+Codex ordinary-mode questions use `permission_request` with `context.answerFormat: 'codex-async'`.
+Each question has a title and may supply preset choices. The panel can stay open while the
+turn runs or be answered after it ends. CloudCLI closes it after Codex acknowledges the
+answer. While it waits, a repeat request with the same ID can carry `answerState`,
+`answerDraft`, and `answerError`. An explicit failure preserves the submitted answers for
+retry. An uncertain result asks the user to check the session before sending again.
 
 OpenCode's runtime drives a private `opencode serve` per turn through `@opencode-ai/sdk`
 and turns the server's `permission.asked` and `question.asked` events into the same
@@ -399,16 +407,15 @@ kinds are among the five that are never persisted as rows. The rules:
 
 - A request plays a notification sound, **except** for `ExitPlanMode` / `exit_plan_mode`,
   which are not actionable prompts.
-- The list is only maintained for the **viewed** session. A request for a background
-  session still marks that session processing and still plays the sound, but does not
-  enter the list.
-- Duplicate `requestId`s are ignored, because `chat_subscribed` also carries the full
-  pending set and can race with a live `permission_request`.
+- The list is maintained for the **viewed** session. A request for a background session
+  can play the notification sound. A Codex async question does not itself mark its session processing.
+- `chat_subscribed` carries the full pending set. The client deduplicates requests by
+  `requestId` and applies session-wide Codex async updates to the existing entry.
 - `permission_resolved` and `permission_cancelled` remove their `requestId` from the
   list, whichever tab or replay delivered the request.
 - `chat_subscribed` replaces the list wholesale, and plays the sound only on the
   transition from "no actionable requests" to "some".
-- `complete` empties the list for the viewed session.
+- `complete` keeps any unanswered `codex-async` requests for the viewed session and clears the other requests.
 
 ## Cross-session behaviour
 

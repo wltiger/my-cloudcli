@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
 import type { ServerEvent,MarkSessionBackgroundWork,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
-import { notifyBackgroundWorkRefused, notifyRunSettled } from '@/modules/chat/utils/backgroundWorkRefusal';
+import { notifyBackgroundWorkRefused, notifyCodexWriterRefused, notifyRunSettled } from '@/modules/chat/utils/backgroundWorkRefusal';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
 import { playChatCompletionSound, playNotificationSound } from '@/shared/utils';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
@@ -183,14 +183,20 @@ export function useChatRealtimeHandlers({
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
+          const codexSendResults = Array.isArray(msg.codexSendResults) ? msg.codexSendResults : [];
+          for (const receipt of codexSendResults) {
+            if (typeof receipt?.clientSendId !== 'string') continue;
+            if (receipt.refused === true) notifyCodexWriterRefused(sid, receipt.clientSendId);
+            else notifyRunSettled(sid, receipt.clientSendId);
+          }
 
           // The ack is the only place a client that was away (reload, dropped
           // socket) learns about a hold whose delta it missed.
           onSessionBackgroundWork?.(sid, msg.backgroundWorkOutstanding === true);
 
           if (msg.isProcessing) {
-            onSessionProcessing?.(sid);
-          } else {
+            onSessionProcessing?.(sid, msg.externalTurn === true ? { canInterrupt: false } : undefined);
+          } else if (msg.externalTurnPending !== true) {
             // Idle ack: ignore it if a newer request started after the
             // subscribe was sent — the ack describes the older state.
             onSessionIdle?.(sid, {
@@ -214,11 +220,25 @@ export function useChatRealtimeHandlers({
           return;
         }
 
+        case 'codex_external_turn': {
+          if (!sid) return;
+          if (msg.active === true) {
+            onSessionProcessing?.(sid, { canInterrupt: false });
+          } else if (msg.refreshHistory === true) {
+            onSessionIdle?.(sid);
+            if (sid === activeViewSessionId) void requestLatestMessages(sid, isActiveRef.current);
+          } else {
+            onSessionIdle?.(sid, { ifStartedBefore: statusCheckSentAtRef.current.get(sid) });
+          }
+          return;
+        }
+
+        case 'chat_steer_delivered':
         case 'chat_steer_accepted': {
           // Only the tab that sent the message gets this; it is not a
           // transcript row.
           if (sid && typeof msg.messageId === 'string') {
-            onSteerOutcome?.(sid, msg.messageId, 'accepted');
+            onSteerOutcome?.(sid, msg.messageId, msg.kind === 'chat_steer_delivered' ? 'delivered' : 'accepted');
           }
           return;
         }
@@ -229,6 +249,10 @@ export function useChatRealtimeHandlers({
           // composer sends the message as the next turn instead.
           if (sid && msg.code === 'STEER_UNAVAILABLE' && typeof msg.messageId === 'string') {
             onSteerOutcome?.(sid, msg.messageId, 'refused');
+            return;
+          }
+          if (sid && typeof msg.messageId === 'string' && (msg.code === 'STEER_FAILED' || msg.code === 'STEER_DELIVERY_UNKNOWN')) {
+            onSteerOutcome?.(sid, msg.messageId, msg.code === 'STEER_FAILED' ? 'failed' : 'uncertain');
             return;
           }
           console.error('[Chat] Protocol error:', msg.code, msg.error);
@@ -314,6 +338,9 @@ export function useChatRealtimeHandlers({
       if (msg.kind === 'error' && msg.code === 'background_work_not_kept' && msg.sessionId) {
         notifyBackgroundWorkRefused(msg.sessionId);
       }
+      if (msg.kind === 'error' && msg.code === 'codex_thread_busy' && msg.sessionId) {
+        notifyCodexWriterRefused(String(msg.sessionId), typeof msg.clientSendId === 'string' ? msg.clientSendId : undefined);
+      }
 
       // --- Streaming: buffer per session for performance ---
       // Viewed or not, a session's text reaches the store the same way: its
@@ -373,7 +400,7 @@ export function useChatRealtimeHandlers({
               sessionStore.finalizeStreaming(sid);
             }
             // The composer's record of what it sent can no longer be refused.
-            notifyRunSettled(sid);
+            notifyRunSettled(sid, typeof msg.clientSendId === 'string' ? msg.clientSendId : undefined);
           }
 
           // `complete` is the unified terminal event — every provider run ends
@@ -389,8 +416,11 @@ export function useChatRealtimeHandlers({
             onSessionIdle?.(sid);
           }
           if (sid === activeViewSessionId) {
-            pendingPermissionRequestsRef.current = [];
-            setPendingPermissionRequests([]);
+            // Codex async questions can still be answered when the turn ends.
+            const remaining = pendingPermissionRequestsRef.current.filter((request) =>
+              (request.context as { answerFormat?: string } | undefined)?.answerFormat === 'codex-async');
+            pendingPermissionRequestsRef.current = remaining;
+            setPendingPermissionRequests(remaining);
           }
 
           if (msg.aborted) {
@@ -421,27 +451,32 @@ export function useChatRealtimeHandlers({
 
         case 'permission_request': {
           if (!msg.requestId) break;
-          if (isActionablePermissionRequest({ toolName: msg.toolName })) {
+          const codexAsync = (msg.context as { answerFormat?: string } | undefined)?.answerFormat === 'codex-async';
+          const previousPendingPermissionRequests = pendingPermissionRequestsRef.current;
+          const existing = previousPendingPermissionRequests.find((request) => request.requestId === msg.requestId);
+          if (!existing && isActionablePermissionRequest({ toolName: msg.toolName })) {
             void playNotificationSound();
           }
 
           if (sid === activeViewSessionId) {
-            const previousPendingPermissionRequests = pendingPermissionRequestsRef.current;
-            if (!previousPendingPermissionRequests.some((request) => request.requestId === msg.requestId)) {
-              const nextPendingPermissionRequests = [...previousPendingPermissionRequests, {
+            if (!existing || (codexAsync && typeof msg.seq !== 'number')) {
+              const currentRequest = {
                 requestId: msg.requestId as string,
                 toolName: (msg.toolName as string) || 'UnknownTool',
                 input: msg.input,
                 context: msg.context,
                 sessionId: sid || null,
-                receivedAt: new Date(),
-              }];
+                receivedAt: existing?.receivedAt ?? new Date(),
+              };
+              const nextPendingPermissionRequests = existing
+                ? previousPendingPermissionRequests.map((request) => request === existing ? currentRequest : request)
+                : [...previousPendingPermissionRequests, currentRequest];
 
               pendingPermissionRequestsRef.current = nextPendingPermissionRequests;
               setPendingPermissionRequests(nextPendingPermissionRequests);
             }
           }
-          if (sid) {
+          if (sid && !codexAsync) {
             onSessionProcessing?.(sid);
           }
           break;

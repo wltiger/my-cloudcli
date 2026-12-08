@@ -199,6 +199,23 @@ test('a run that ends with an accepted message unread puts it back in the compos
   assert.equal(queued.size, 0, 'not sent behind the user\'s back after a stop');
 });
 
+test('an uncertain steer stays visible without resending, and can be restored explicitly', async () => {
+  const { view, sent } = render();
+  await steer(view, 'original steer');
+  const messageId = String(sent.find((frame) => frame.type === 'chat.steer')?.messageId);
+  await act(async () => {
+    view.result.current.handleSteerOutcome(SESSION.id, messageId, 'uncertain');
+    view.result.current.handleSteerOutcome(SESSION.id, messageId, 'accepted');
+  });
+  view.rerender({ isLoading: false, supportsSteering: true });
+  assert.equal(view.result.current.pendingSteers[0]?.status, 'uncertain');
+  assert.equal(view.result.current.input, '');
+  await act(async () => view.result.current.handleSteerOutcome(SESSION.id, messageId, 'failed'));
+  assert.equal(view.result.current.input, 'original steer');
+  assert.deepEqual(view.result.current.pendingSteers, []);
+  assert.deepEqual(sent.map((frame) => frame.type), ['chat.steer']);
+});
+
 test('a message the agent read before the run ended is not restored', async () => {
   const { view, sent } = render();
   await steer(view, 'noted');

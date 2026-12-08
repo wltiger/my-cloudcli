@@ -1103,10 +1103,26 @@ export function useChatComposerState({
       if (!steer) {
         return;
       }
-      if (outcome === 'accepted') {
+      if (outcome === 'accepted' || outcome === 'uncertain') {
         updatePendingSteers((current) => current.map((candidate) => (
-          candidate.messageId === messageId ? { ...candidate, status: 'accepted' } : candidate
+          candidate.messageId === messageId && (outcome === 'uncertain' || candidate.status === 'sending')
+            ? { ...candidate, status: outcome }
+            : candidate
         )));
+        return;
+      }
+
+      if (outcome === 'failed') {
+        updatePendingSteers((current) => current.filter((candidate) => candidate !== steer));
+        const visible = sessionKeyRef.current === steer.sessionKey;
+        const later = visible ? inputValueRef.current : readDraftText(steer.sessionKey);
+        const restored = [steer.content, later].filter((text) => text.trim()).join('\n\n');
+        writeDraftText(steer.sessionKey, restored);
+        if (visible) {
+          setInput(restored);
+          inputValueRef.current = restored;
+          setAttachedFiles((files) => [...steer.attachments, ...files]);
+        }
         return;
       }
 
@@ -1124,7 +1140,7 @@ export function useChatComposerState({
         waitFor: 'turn',
       }, steer.sessionKey, { fromComposer: false });
     },
-    [buildSendOptions, queueMessage, updatePendingSteers],
+    [buildSendOptions, queueMessage, setInput, updatePendingSteers],
   );
 
   // The run ended with a steered message the server took but the agent never
@@ -1466,8 +1482,10 @@ export function useChatComposerState({
       // session row; `options` only carries composer-level preferences.
       // Kept so a send the server refuses (background work it could not keep)
       // can be answered: see useRefusedSend.
+      const clientSendId = provider === 'codex' ? createSteerMessageId() : undefined;
       recordSend({
         sessionId: targetSessionId,
+        clientSendId,
         frameType: editingAnchorId ? 'chat.edit-send' : 'chat.send',
         anchorId: editingAnchorId ?? null,
         content: currentInput,
@@ -1482,6 +1500,7 @@ export function useChatComposerState({
         // report why it was refused.
         type: editingAnchorId ? 'chat.edit-send' : 'chat.send',
         sessionId: targetSessionId,
+        ...(clientSendId ? { clientSendId } : {}),
         ...(editingAnchorId ? { anchorId: editingAnchorId } : {}),
         ...(interruptBackground ? { interruptBackground: true } : {}),
         content: messageContent,
@@ -1935,7 +1954,8 @@ export function useChatComposerState({
       });
 
       setPendingPermissionRequests((previous) =>
-        previous.filter((request) => !validIds.includes(request.requestId)),
+        previous.filter((request) => !validIds.includes(request.requestId)
+          || (request.context as { answerFormat?: string } | undefined)?.answerFormat === 'codex-async'),
       );
     },
     [sendMessage, setPendingPermissionRequests],

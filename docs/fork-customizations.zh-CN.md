@@ -718,3 +718,14 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 **和官方的差异：** *会话名。* 以 Codex 为准，和条目 36 的 `agy` 一样。索引按"最后一行优先"读（解析不了的行跳过），而且**是在写库之前同步地读，中间没有任何 `await`**：记录文件的同步和索引的同步可能同时进行（VS Code 在一轮结束后约一秒就给会话起名），如果在 `await` 之前读到名字，等待期间写进来的新名字会被它盖掉。记录文件 upsert 时带的名字仍按官方原来的逻辑选；`createSession` 之后紧接着用这个会话当前的 Codex 名字（有的话）替换它（CloudCLI 自己建的行也一样，upsert 会保留它们原来的名字）；`synchronize()` 最后再套一遍整个索引，以前扫描过的行也会被改名。名字只写到已有的行上（先按 `provider_session_id` 找，再按 `session_id`），绝不新建行；被编辑分叉丢弃的线程（`isProviderSessionSuperseded`）不碰；比较前先 `normalizeSessionName`，长名字不会每次扫描都重写。监视器额外监视 `~/.codex/session_index.jsonl`（`createIfMissing: false`——这里的根是一个文件）；对它的 `synchronizeFile` 会套全部名字，返回最后一个被改名的行。CloudCLI 里改名会调用 `writeSessionTitle` → 通过一个用完即关的 app-server 发 `thread/name/set { threadId, name }`，后台进行并且**排队**，所以快速改两次名会按顺序到达 Codex；失败只打警告，下次同步时 Codex 的名字会再盖回来。*被丢掉的变化。* `onDroppedPollingChange` 监听 chokidar 的 `raw` 事件（它在那道检查之前发出），只在那道检查会丢掉变化时才报告一次变化：大小变了、mtime 没变、atime > mtime > 0——和 chokidar 的检查互补，不会重复同步。每个 provider 的监视根都挂了；其他 provider 的 mtime 会动，碰不到这个条件。*时间戳。* 在 Windows 上，Codex 记录文件的 `updated_at` 取 mtime 和 ctime 中较晚的；其他系统仍用 mtime（那里改权限或改名也会推高 ctime，这不是新活动，还可能让归档的会话被取消归档）。已知并接受的限制（用户 2026-12-05 决定）：（1）CloudCLI 启动时索引文件还不存在的话，要到下次启动才会监视它（实测：chokidar 监视一个不存在的路径时，文件后来建出来不会报告）；启动扫描和监视器挂上之间那几秒里的改名也会漏；这两种情况都会在该会话的记录文件下次同步或下次启动时补上。（2）一次索引重写改了好几个会话的名字时，库里都会改，但只马上通知最后一个，其余的要等侧边栏下次刷新。（3）会话还没拿到 Codex 的 thread id 时在 CloudCLI 里改名，之后不会补写回去。2026-12-05 在维护者机器上实测：真实索引里改名 3 秒后就更新到库里，不用重启、不碰记录文件；CloudCLI 里改名约 3 秒后写进索引；临时 HOME 下 mtime 冻住的追加 3 秒内重新同步。
 
 **同步官方时怎么办：** fork 自有的文件不会冲突。同步器里保留四处调用：`synchronizeFile` 里解析记录文件之前的索引分支、`createSession` 之后紧跟的 `applyCurrentCodexThreadName(parsed.sessionId)`（两者之间不能有 `await`）、`synchronize()` 末尾的 `applyCurrentCodexThreadNames()`、时间戳读取；官方要是重写了这些函数，在官方的版本上重新加回去。监视器里，把多出来的 codex 监视路径和 `onDroppedPollingChange` 那一行放在官方的 `add` / `change` 处理旁边；官方要是不再用轮询，这个挂钩就不起作用（原生事件的 raw 不带 stat）——删掉之前先确认原生事件能不能看到 Codex 的追加。官方要是自己实现了 Codex 的 `writeSessionTitle`，或者自己监视了索引，用官方的并撤掉对应部分。`withAppServer` 要是不再是模块函数，就在 `setCodexThreadName` 里改调用替代它的东西。
+
+## 44. CloudCLI 的 Codex 会话交互
+
+**为什么改。** 终端里打开的 Codex 会话可能仍持有写入锁。网页需要准确显示排队、追加指令和普通模式提问的状态。
+
+- **共享会话。** 会话已加载在同一个本机 Codex 守护进程时，CloudCLI 用原生队列发送后续消息，用 `turn/steer` 向当前轮次追加指令。终端回合结束前，网页持续显示运行状态。明确拒绝时恢复草稿，投递无法确认时提示用户核对会话后再发送。
+- **写入锁恢复。** 浏览器发送在轮次启动前遇到明确的写入锁冲突，会重试约 75 秒。超时后，只要发送回执和已上传附件仍可用，刷新网页也能恢复原文和附件。服务器队列保留消息，等一段时间再试。
+- **普通模式提问。** 问题可以提供预设选项，也可以直接要求填写文字。回合结束或重连后仍可回答。Codex 确认接收后面板才关闭，发送失败时保留答案。
+- **上下文用量。** 实时和历史上下文用量从同一份快照读取 `last_token_usage` 和 `model_context_window`，用于显示当前上下文窗口的占用情况。
+
+**涉及文件。** 原生 App Server 连接和提问处理位于 [Codex 供应商模块](../server/modules/providers/list/codex/)。外部轮次、发送回执和追加指令结果详见 [WebSocket 协议](architecture/01-websocket-transport.md)。

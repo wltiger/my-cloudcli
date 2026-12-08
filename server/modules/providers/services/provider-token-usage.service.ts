@@ -11,7 +11,7 @@ import {
   resolveContextWindowTotal,
 } from '@/modules/providers/services/claude-context-window.js';
 import type { AnyRecord } from '@/shared/types.js';
-import { AppError, getOpenCodeDatabasePath } from '@/shared/utils.js';
+import { AppError, getOpenCodeDatabasePath, readObjectRecord } from '@/shared/utils.js';
 
 type SessionRow = NonNullable<ReturnType<typeof sessionsDb.getSessionById>>;
 
@@ -191,7 +191,29 @@ async function findCodexSessionFile(
   return null;
 }
 
-/** Newest `token_count` snapshot in the given JSONL text, or null when it has none. */
+/** Used by Codex live chat, history, and the usage endpoint to report the most recent context and the model's reported window. */
+export function summarizeCodexTokenUsage(info: unknown): TokenUsageResult | null {
+  const tokenInfo = readObjectRecord(info);
+  const latest = readObjectRecord(tokenInfo?.last_token_usage);
+  if (!latest || ![latest.total_tokens, latest.input_tokens, latest.output_tokens].some(Number.isFinite)) {
+    return null;
+  }
+
+  // Cached input already belongs to input_tokens. The cumulative usage counts
+  // repeated prompts and therefore measures a different quantity.
+  const inputTokens = readUsageNumber(latest.input_tokens);
+  const outputTokens = readUsageNumber(latest.output_tokens);
+  const total = readUsageNumber(tokenInfo?.model_context_window);
+  return {
+    used: Number.isFinite(latest.total_tokens) ? latest.total_tokens : inputTokens + outputTokens,
+    ...(total > 0 ? { total } : {}),
+    inputTokens,
+    outputTokens,
+    breakdown: { input: inputTokens, output: outputTokens },
+  };
+}
+
+/** Newest usable `token_count` snapshot in the given JSONL text, or null when it has none. */
 function findCodexTokenUsage(fileContent: string): TokenUsageResult | null {
   const lines = fileContent.trim().split('\n');
 
@@ -201,26 +223,8 @@ function findCodexTokenUsage(fileContent: string): TokenUsageResult | null {
       const tokenInfo = entry.type === 'event_msg' && entry.payload?.type === 'token_count'
         ? entry.payload.info
         : null;
-      if (!tokenInfo) {
-        continue;
-      }
-
-      let inputTokens = 0;
-      let outputTokens = 0;
-      let totalTokens = 0;
-      if (tokenInfo.total_token_usage) {
-        inputTokens = readUsageNumber(tokenInfo.total_token_usage.input_tokens);
-        outputTokens = readUsageNumber(tokenInfo.total_token_usage.output_tokens);
-        totalTokens = readUsageNumber(tokenInfo.total_token_usage.total_tokens)
-          || inputTokens + outputTokens;
-      }
-      return {
-        used: totalTokens,
-        total: readUsageNumber(tokenInfo.model_context_window) || 200_000,
-        inputTokens,
-        outputTokens,
-        breakdown: { input: inputTokens, output: outputTokens },
-      };
+      const usage = summarizeCodexTokenUsage(tokenInfo);
+      if (usage) return usage;
     } catch {
       // A provider may be writing the last JSONL line while this read happens.
     }
@@ -232,7 +236,6 @@ function findCodexTokenUsage(fileContent: string): TokenUsageResult | null {
 function emptyCodexTokenUsage(): TokenUsageResult {
   return {
     used: 0,
-    total: 200_000,
     inputTokens: 0,
     outputTokens: 0,
     breakdown: { input: 0, output: 0 },
@@ -412,7 +415,35 @@ export function createProviderTokenUsageService(
 ) {
   const dependencies = { ...defaultDependencies, ...dependencyOverrides };
 
+  async function readCodexThreadUsage(providerSessionId: string, sessionId: string, indexedPath?: string | null) {
+    const sessionFilePath = indexedPath && dependencies.fileExists(indexedPath)
+      ? indexedPath
+      : await findCodexSessionFile(path.join(dependencies.getHomeDirectory(), '.codex', 'sessions'), providerSessionId, dependencies);
+    if (!sessionFilePath) {
+      throw new AppError(`Codex session file for "${sessionId}" was not found.`, {
+        code: 'CODEX_SESSION_FILE_NOT_FOUND',
+        statusCode: 404,
+      });
+    }
+
+    const tail = await dependencies.readTextFileTail(sessionFilePath, TOKEN_USAGE_TAIL_BYTES);
+    const tailUsage = findCodexTokenUsage(tail.content);
+    if (tailUsage || tail.isComplete) return tailUsage;
+
+    // Large tool results can push the most recent usage row beyond the tail.
+    return findCodexTokenUsage(await dependencies.readTextFile(sessionFilePath));
+  }
+
   return {
+    /** Reads the exact native thread the Codex SDK just wrote, even before it has been indexed. */
+    async getCodexThreadUsage(providerSessionId: string, sessionId?: string): Promise<TokenUsageResult | null> {
+      const session = sessionId ? dependencies.getSessionById(sessionId) : null;
+      const indexedPath = session?.provider === 'codex' && (session.provider_session_id ?? sessionId) === providerSessionId
+        ? session.jsonl_path
+        : undefined;
+      return readCodexThreadUsage(providerSessionId, sessionId ?? providerSessionId, indexedPath);
+    },
+
     /**
      * Resolves all provider-specific storage details from one app-facing
      * session id, then returns the latest usage snapshot for that provider.
@@ -488,32 +519,7 @@ export function createProviderTokenUsageService(
       }
 
       if (session.provider === 'codex') {
-        const indexedFilePath = session.jsonl_path && dependencies.fileExists(session.jsonl_path)
-          ? session.jsonl_path
-          : null;
-        const sessionFilePath = indexedFilePath ?? await findCodexSessionFile(
-          path.join(dependencies.getHomeDirectory(), '.codex', 'sessions'),
-          providerSessionId,
-          dependencies,
-        );
-
-        if (!sessionFilePath) {
-          throw new AppError(`Codex session file for "${sessionId}" was not found.`, {
-            code: 'CODEX_SESSION_FILE_NOT_FOUND',
-            statusCode: 404,
-          });
-        }
-
-        const tail = await dependencies.readTextFileTail(sessionFilePath, TOKEN_USAGE_TAIL_BYTES);
-        const tailUsage = findCodexTokenUsage(tail.content);
-        if (tailUsage || tail.isComplete) {
-          return tailUsage ?? emptyCodexTokenUsage();
-        }
-
-        // A tail this large with no token_count row is pathological, but the
-        // whole file is still authoritative when it happens.
-        return findCodexTokenUsage(await dependencies.readTextFile(sessionFilePath))
-          ?? emptyCodexTokenUsage();
+        return await readCodexThreadUsage(providerSessionId, sessionId, session.jsonl_path) ?? emptyCodexTokenUsage();
       }
 
       let sessionFilePath = session.jsonl_path;

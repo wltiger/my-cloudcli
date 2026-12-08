@@ -389,6 +389,22 @@ export const sessionsService = {
       runningById.set(session.session_id, entries[entries.length - 1]);
     }
 
+    for (const provider of providerRegistry.listProviders()) {
+      for (const live of await provider.runtime.listExternalRuns?.() ?? []) {
+        const session = sessionsDb.getSessionByProviderSessionId(live.providerSessionId);
+        if (!session || session.provider !== provider.id || runningById.has(session.session_id)) continue;
+        const entry: RunningSessionEntry = {
+          sessionId: session.session_id,
+          provider: provider.id,
+          startedAt: live.startedAt,
+          lastSeq: 0,
+          canInterrupt: false,
+        };
+        entries.push(entry);
+        runningById.set(entry.sessionId, entry);
+      }
+    }
+
     return entries;
   },
 

@@ -44,7 +44,13 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   // larger set — it has the room, and every inline level stays below it so
   // inline can never end up bigger than fullscreen.
   const fontClasses = useChatFontClasses();
-  const answersAsLabelLists = wantsLabelLists(request.context);
+  const answerContext = request.context as {
+    answerFormat?: string; answerState?: 'submitting' | 'uncertain'; answerError?: string; answerDraft?: string[];
+  } | undefined;
+  const isCodexAsync = answerContext?.answerFormat === 'codex-async';
+  const sending = isCodexAsync && answerContext?.answerState === 'submitting';
+  const cannotSubmit = sending || (isCodexAsync && answerContext?.answerState === 'uncertain');
+  const answersAsLabelLists = isCodexAsync || wantsLabelLists(request.context);
 
   const [currentStep, setCurrentStep] = useState(0);
   const [selections, setSelections] = useState<Map<number, Set<string>>>(() => new Map());
@@ -52,9 +58,34 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   const [otherActive, setOtherActive] = useState<Map<number, boolean>>(() => new Map());
   const [mounted, setMounted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // Require a deliberate second click before dropping an unanswered Codex question.
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Apply each saved answer once so a duplicate server update cannot overwrite new edits.
+  const [loadedAnswerDraft, setLoadedAnswerDraft] = useState<string>();
+  const textOnly = isCodexAsync && questions[currentStep]?.options.length === 0;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const otherInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const answerDraft = isCodexAsync ? answerContext?.answerDraft : undefined;
+  const draftKey = answerDraft ? JSON.stringify(answerDraft) : undefined;
+  if (answerDraft && draftKey !== loadedAnswerDraft) {
+    const selected = new Map<number, Set<string>>();
+    const freeText = new Map<number, string>();
+    const freeTextOpen = new Map<number, boolean>();
+    answerDraft.forEach((answer, index) => {
+      if (questions[index]?.options.some((option) => option.label === answer)) {
+        selected.set(index, new Set([answer]));
+      } else {
+        freeText.set(index, answer);
+        freeTextOpen.set(index, true);
+      }
+    });
+    setSelections(selected);
+    setOtherTexts(freeText);
+    setOtherActive(freeTextOpen);
+    setLoadedAnswerDraft(draftKey);
+  }
 
   useEffect(() => {
     requestAnimationFrame(() => setMounted(true));
@@ -64,10 +95,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   // fullscreen re-parents the panel, so re-focus then too or the number-key
   // shortcuts go dead.
   useEffect(() => {
-    if (!otherActive.get(currentStep)) {
+    if (!textOnly && !otherActive.get(currentStep)) {
       containerRef.current?.focus();
     }
-  }, [currentStep, otherActive, isFullscreen]);
+  }, [currentStep, otherActive, isFullscreen, textOnly]);
 
   // Grow the field to its content up to the cap, then let it scroll. Runs
   // whenever the field (re)appears, because a saved answer may already span
@@ -78,12 +109,12 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!otherActive.get(currentStep)) return;
+    if (!textOnly && !otherActive.get(currentStep)) return;
     const field = otherInputRef.current;
     if (!field) return;
     field.focus();
     fitOtherField(field);
-  }, [otherActive, currentStep, fitOtherField, isFullscreen]);
+  }, [otherActive, currentStep, fitOtherField, isFullscreen, textOnly]);
 
   // Notes alongside a picked option (fork). Called after the focus effects
   // above so it can hand focus back to the notes field after them.
@@ -145,18 +176,20 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     const selected = selections.get(idx) || new Set<string>();
     const labels = q.options.map((option) => option.label).filter((label) => selected.has(label));
     const otherText = (otherTexts.get(idx) || '').trim();
-    if (q.custom !== false && otherActive.get(idx) && otherText) labels.push(otherText);
-    const notesLabel = notesLabelFor(idx);
+    if (q.custom !== false && (otherActive.get(idx) || (isCodexAsync && q.options.length === 0)) && otherText) labels.push(otherText);
+    const notesLabel = isCodexAsync ? null : notesLabelFor(idx);
     if (notesLabel) labels.push(notesLabel);
     return labels;
-  }), [questions, selections, otherActive, otherTexts, notesLabelFor]);
+  }), [questions, selections, otherActive, otherTexts, notesLabelFor, isCodexAsync]);
 
   // Answering ends the panel's job, so drop out of fullscreen to reveal the
   // chat stream (and whatever the agent replies next).
   const handleSubmit = useCallback(() => {
+    const labels = answersAsLabelLists ? buildLabelLists() : null;
+    if (cannotSubmit || (isCodexAsync && labels?.some((answer) => answer.length === 0))) return;
     setIsFullscreen(false);
-    if (answersAsLabelLists) {
-      onDecision(request.requestId, { allow: true, updatedInput: { answers: buildLabelLists() } });
+    if (labels) {
+      onDecision(request.requestId, { allow: true, updatedInput: { answers: labels } });
       return;
     }
     const annotations = buildNotesAnnotations();
@@ -168,18 +201,23 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         ...(Object.keys(annotations).length > 0 ? { annotations } : {}),
       },
     });
-  }, [onDecision, request.requestId, input, buildAnswers, buildNotesAnnotations, buildLabelLists, answersAsLabelLists]);
+  }, [onDecision, request.requestId, input, buildAnswers, buildNotesAnnotations, buildLabelLists, answersAsLabelLists, cannotSubmit, isCodexAsync]);
 
   // Claude carries on without answers; a dismissed OpenCode question is
   // rejected, which ends that turn as OpenCode's own Dismiss does.
   const handleSkip = useCallback(() => {
+    if (sending) return;
+    if (isCodexAsync && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
     setIsFullscreen(false);
     if (answersAsLabelLists) {
       onDecision(request.requestId, { allow: false });
       return;
     }
     onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers: {} } });
-  }, [onDecision, request.requestId, input, answersAsLabelLists]);
+  }, [onDecision, request.requestId, input, answersAsLabelLists, confirmDiscard, isCodexAsync, sending]);
 
   // Keyboard handler for number keys and navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -207,7 +245,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     }
 
     // n for notes
-    if ((e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (!isCodexAsync && (e.key === 'n' || e.key === 'N') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       openNotes();
       return;
@@ -216,6 +254,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     // Enter to advance / submit
     if (e.key === 'Enter') {
       e.preventDefault();
+      if (isCodexAsync && !(selections.get(currentStep)?.size || otherTexts.get(currentStep)?.trim())) return;
       const isLast = currentStep === questions.length - 1;
       if (isLast) handleSubmit();
       else setCurrentStep(s => s + 1);
@@ -225,10 +264,13 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     // Escape to skip
     if (e.key === 'Escape') {
       e.preventDefault();
-      handleSkip();
+      if (isCodexAsync) {
+        setConfirmDiscard(false);
+        setIsFullscreen(false);
+      } else handleSkip();
       return;
     }
-  }, [currentStep, questions, toggleOption, toggleOther, openNotes, handleSubmit, handleSkip]);
+  }, [currentStep, questions, toggleOption, toggleOther, openNotes, handleSubmit, handleSkip, isCodexAsync, selections, otherTexts]);
 
   if (questions.length === 0) return null;
 
@@ -237,7 +279,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   const q = questions[currentStep];
   const multi = q.multiSelect || false;
   const selected = selections.get(currentStep) || new Set<string>();
-  const isOtherOn = otherActive.get(currentStep) || false;
+  const isOtherOn = textOnly || otherActive.get(currentStep) || false;
   // While the multi-line field is active, a bare Enter is a line break, so the
   // advance/submit key is the explicit combo — Next and Submit must agree.
   const keyHint = isOtherOn || notes.isOpen ? 'Ctrl+Enter' : 'Enter';
@@ -258,14 +300,17 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       <button
         type="button"
         onClick={handleSkip}
+        disabled={sending}
         className={`text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 ${
           isFullscreen ? 'text-[13px]' : 'text-[11px]'
         }`}
       >
-        {answersAsLabelLists
+        {isCodexAsync && confirmDiscard
+          ? t('chat:agentPrompts.confirmDiscard', { defaultValue: 'Discard unanswered questions' })
+          : answersAsLabelLists
           ? t('chat:agentPrompts.dismiss', { defaultValue: 'Dismiss' })
           : isSingle ? t('chat:misc.skipOne') : t('chat:misc.skipAll')}
-        <span className="ml-1 text-[9px] text-gray-300 dark:text-gray-600">Esc</span>
+        {!isCodexAsync && <span className="ml-1 text-[9px] text-gray-300 dark:text-gray-600">Esc</span>}
       </button>
 
       <div className="flex items-center gap-1.5">
@@ -288,19 +333,22 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={!hasCurrentSelection && !Object.keys(buildAnswers()).length && !notes.hasAnyText}
+            disabled={isCodexAsync
+              ? cannotSubmit || !hasCurrentSelection || buildLabelLists().some((answer) => answer.length === 0)
+              : !hasCurrentSelection && !Object.keys(buildAnswers()).length && !notes.hasAnyText}
             className={`inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30 disabled:shadow-none dark:from-blue-500 dark:to-blue-600 ${
               isFullscreen ? 'px-6 py-2.5 text-[14px]' : 'px-3.5 py-1.5 text-[11px]'
             }`}
           >
-            Submit
+            {sending ? t('chat:agentPrompts.sendingAnswers', { defaultValue: 'Sending answers…' }) : 'Submit'}
             <span className="ml-0.5 font-mono text-[9px] opacity-70">{keyHint}</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={() => setCurrentStep(s => s + 1)}
-            className={`inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md dark:from-blue-500 dark:to-blue-600 ${
+            disabled={isCodexAsync && !hasCurrentSelection}
+            className={`inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-blue-500 font-semibold text-white shadow-sm transition-all duration-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-30 dark:from-blue-500 dark:to-blue-600 ${
               isFullscreen ? 'px-6 py-2.5 text-[14px]' : 'px-3.5 py-1.5 text-[11px]'
             }`}
           >
@@ -327,6 +375,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
 
         {/* Header + Question — compact */}
         <div className="px-4 pb-2 pt-3.5">
+          {isCodexAsync && answerContext?.answerError && <p role="alert" className="mb-2 text-xs text-destructive">{answerContext.answerError}</p>}
           <div className="mb-1.5 flex items-center gap-2.5">
             {/* Question icon */}
             <div className="relative flex-shrink-0">
@@ -460,7 +509,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             })}
 
             {/* "Other" option, unless the question offers its options only */}
-            {q.custom !== false && (
+            {q.custom !== false && !textOnly && (
               <button
                 type="button"
                 onClick={() => toggleOther(currentStep, multi)}
@@ -500,7 +549,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                 entry, and with a multi-line field Enter is no longer the
                 submit key anyway. */}
             {q.custom !== false && isOtherOn && (
-              <div className="pl-[30px] pr-0.5">
+              <div className={textOnly ? undefined : 'pl-[30px] pr-0.5'}>
                 <textarea
                   ref={otherInputRef}
                   rows={1}
@@ -516,6 +565,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                     // mid-answer can never ship a half-finished panel.
                     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                       e.preventDefault();
+                      if (isCodexAsync && !hasCurrentSelection) return;
                       if (isLast) handleSubmit();
                       else setCurrentStep(s => s + 1);
                     }
@@ -530,7 +580,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
             )}
 
             {/* Notes — kept alongside the picked option, offered on every question */}
-            <AskQuestionNotesField
+            {!isCodexAsync && <AskQuestionNotesField
               open={notes.isOpen}
               value={notes.text}
               isFullscreen={isFullscreen}
@@ -542,7 +592,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                 if (isLast) handleSubmit();
                 else setCurrentStep(s => s + 1);
               }}
-            />
+            />}
           </div>
         </div>
 

@@ -11,9 +11,13 @@
  * - codexRuntime.abort(sessionId) - Cancel an active session
  */
 
+import { setTimeout as wait } from 'node:timers/promises';
+
 import { Codex } from '@openai/codex-sdk';
 import type { ModelReasoningEffort, Thread, ThreadOptions } from '@openai/codex-sdk';
 
+import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { providerTokenUsageService, summarizeCodexTokenUsage } from '@/modules/providers/services/provider-token-usage.service.js';
 import {
   appendFilesInputTag,
   buildCodexInputItems,
@@ -21,18 +25,18 @@ import {
   createCompleteMessage,
   createNormalizedMessage,
 } from '@/shared/index.js';
-import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
 import type { AnyRecord, ProviderRuntimeContext, ProviderRuntimeWriter } from '@/shared/index.js';
+import { AppError, readObjectRecord } from '@/shared/utils.js';
 // Not re-exported through the `@/shared/index.js` barrel yet (same seam the
 // Claude side-question provider already uses), so imported directly.
 import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from '@/shared/types.js';
 
 import { codexAppServer } from './codex-app-server.client.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
+import { findSharedCodexThread, listActiveCodexThreads, subscribeSharedCodexThread } from './codex-daemon.client.js';
+import { codexInteractive } from './codex-interactive.provider.js';
 
 type ActiveCodexSession = {
-  thread: Thread;
-  codex: Codex;
   status: 'running' | 'aborted' | 'completed';
   abortController: AbortController;
   startedAt: string;
@@ -44,39 +48,22 @@ const activeCodexSessions = new Map<string, ActiveCodexSession>();
 // present, so attachment-only turns need a small text instruction.
 const CODEX_IMAGE_ONLY_PROMPT = 'Please analyze the attached image(s).';
 
+function isWriterConflict(error: unknown): boolean {
+  return (error instanceof AppError && error.code === 'CODEX_NATIVE_QUEUE_UNAVAILABLE')
+    || (error instanceof Error && /thread [\da-f-]+ already has an active writer/i.test(error.message));
+}
+
+function interactiveInput(input: string | ReturnType<typeof buildCodexInputItems>): AnyRecord[] {
+  return typeof input === 'string'
+    ? [{ type: 'text', text: input }]
+    : input.map((item) => item.type === 'local_image' ? { ...item, type: 'localImage' } : item);
+}
+
 /**
  * Item types whose in-flight updates are worth showing. These are the ones a
  * user waits on — a shell command's output, an MCP call, and the running plan.
  */
 const PROGRESSIVE_CODEX_ITEM_TYPES = new Set(['command_execution', 'mcp_tool_call', 'todo_list']);
-
-function readUsageNumber(value: unknown) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function extractCodexTokenBudget(event: AnyRecord) {
-  const info = event?.info || event?.payload?.info || event?.usage?.info;
-  const usage = info?.total_token_usage || event?.usage?.total_token_usage || event?.usage;
-  if (!usage || typeof usage !== 'object') {
-    return null;
-  }
-
-  const inputTokens = readUsageNumber(usage.input_tokens);
-  const outputTokens = readUsageNumber(usage.output_tokens);
-  const used = readUsageNumber(usage.total_tokens) || inputTokens + outputTokens;
-
-  return {
-    used,
-    total: readUsageNumber(info?.model_context_window || event?.usage?.model_context_window) || 200000,
-    inputTokens,
-    outputTokens,
-    breakdown: {
-      input: inputTokens,
-      output: outputTokens,
-    },
-  };
-}
 
 /**
  * Transform Codex SDK event to WebSocket message format
@@ -196,12 +183,6 @@ function transformCodexEvent(event: AnyRecord): AnyRecord {
         type: 'turn_started'
       };
 
-    case 'turn.completed':
-      return {
-        type: 'turn_complete',
-        usage: event.usage
-      };
-
     case 'turn.failed':
       return {
         type: 'turn_failed',
@@ -277,7 +258,12 @@ async function queryCodex(
     effort,
     images,
     files,
-    permissionMode = 'default'
+    permissionMode = 'default',
+    onCodexQuestionReply,
+    onCodexQuestionEvent,
+    onCodexInputAdmission,
+    codexInteractiveBrowser,
+    useSharedCodex,
   } = options;
 
   // Callers pass the stable app session id; the SDK resumes threads with the
@@ -295,8 +281,7 @@ async function queryCodex(
     ? effort as ModelReasoningEffort
     : undefined;
 
-  let codex: Codex;
-  let thread: Thread;
+  let thread: Thread | undefined;
   // Provider-native thread id (starts as the resume id, or is captured from
   // the stream for brand-new sessions).
   let capturedSessionId = providerSessionId;
@@ -313,6 +298,7 @@ async function queryCodex(
     });
   };
   let terminalFailure: { message: string } | null = null;
+  let turnStarted = false;
   // Codex surfaces API failures as streamed error items/turn.failed events, and
   // then the SDK also throws "Codex Exec exited with code N: <stderr>" once the
   // process dies. Showing both means the rendered error is followed by a raw
@@ -325,35 +311,11 @@ async function queryCodex(
   const sessionKey = () => sessionId || capturedSessionId || null;
 
   try {
-    // The SDK finds the bundled CLI by itself; the user's own Codex is handed
-    // over with the PATH helpers the SDK would otherwise add for the bundle.
-    const cli = resolveCodexCli();
-    codex = cli?.source === 'user'
-      ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
-      : new Codex();
-
-    const threadOptions: ThreadOptions = {
-      workingDirectory,
-      skipGitRepoCheck: true,
-      sandboxMode,
-      approvalPolicy,
-      model: resolvedModel,
-      modelReasoningEffort: resolvedEffort,
-    };
-
-    if (providerSessionId) {
-      thread = codex.resumeThread(providerSessionId, threadOptions);
-    } else {
-      thread = codex.startThread(threadOptions);
-    }
-
     const registerSession = (id: string | null) => {
       if (!id) {
         return;
       }
       activeCodexSessions.set(id, {
-        thread,
-        codex,
         status: 'running',
         abortController,
         startedAt: new Date().toISOString()
@@ -374,37 +336,58 @@ async function queryCodex(
     const turnInput = normalizedImages.length > 0
       ? buildCodexInputItems(promptWithImageFallback, normalizedImages, workingDirectory)
       : promptWithFiles;
-    const streamedTurn = await thread.runStreamed(turnInput, {
-      signal: abortController.signal
-    });
-
-    for await (const event of streamedTurn.events) {
+    const sendTokenBudget = (tokenBudget: ReturnType<typeof summarizeCodexTokenUsage>) => {
+      if (tokenBudget) {
+        sendMessage(ws, createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget, sessionId: capturedSessionId || sessionId || null, provider: 'codex' }));
+      }
+    };
+    let handedOff = false;
+    const handleEvent = (event: AnyRecord) => {
+      if (abortController.signal.aborted) return;
+      if (event.type === 'input.accepted' || event.type === 'input.uncertain') {
+        if (typeof onCodexInputAdmission === 'function') {
+          onCodexInputAdmission(event.type === 'input.accepted' ? 'accepted' : 'uncertain');
+        }
+        return;
+      }
+      if (event.type === 'input.handed_off') {
+        handedOff = true;
+        sendMessage(ws, createNormalizedMessage({
+          kind: 'task_notification', provider: 'codex', sessionId, status: 'running',
+          summary: 'Codex accepted the message. Live updates disconnected; check the Codex session for its progress.',
+        }));
+        return;
+      }
+      if (event.type === 'turn.started') {
+        turnStarted = true;
+        sendMessage(ws, createNormalizedMessage({ kind: 'status', provider: 'codex', sessionId: capturedSessionId || sessionId || null, text: 'Running…' }));
+      }
+      if (event.type === 'steer.delivered') {
+        const text = event.item.content?.filter((item: AnyRecord) => item.type === 'text').map((item: AnyRecord) => item.text).join('\n');
+        sendMessage(ws, createNormalizedMessage({ kind: 'text', role: 'user', id: event.item.clientId, content: text ?? '', provider: 'codex', sessionId }));
+        return;
+      }
+      if (event.type === 'turn.completed') {
+        // Only App Server includes the current context snapshot. The SDK's
+        // usage here can be cumulative and does not carry the actual window.
+        sendTokenBudget(summarizeCodexTokenUsage(event.contextUsage));
+        return;
+      }
       // Capture thread/session id lazily from the stream (Codex emits this asynchronously).
       if (event.type === 'thread.started') {
-        const discoveredSessionId = event.thread_id || null;
+        const discoveredSessionId = typeof event.thread_id === 'string' ? event.thread_id : null;
         if (discoveredSessionId && !capturedSessionId) {
           capturedSessionId = discoveredSessionId;
           registerSession(sessionKey());
 
           if (ws.setSessionId && typeof ws.setSessionId === 'function') {
-            ws.setSessionId(capturedSessionId);
+            ws.setSessionId(discoveredSessionId);
           }
 
           if (!providerSessionId && !sessionCreatedSent) {
             sessionCreatedSent = true;
             sendMessage(ws, createNormalizedMessage({ kind: 'session_created', newSessionId: capturedSessionId, sessionId: capturedSessionId, provider: 'codex' }));
           }
-        }
-      }
-
-      // Check if session was aborted
-      if (abortController.signal.aborted) {
-        break;
-      }
-      if (sessionKey()) {
-        const session = activeCodexSessions.get(sessionKey() || '');
-        if (session?.status === 'aborted') {
-          break;
         }
       }
 
@@ -418,7 +401,7 @@ async function queryCodex(
         (event.type === 'item.started' || event.type === 'item.updated')
         && !PROGRESSIVE_CODEX_ITEM_TYPES.has(event.item?.type)
       ) {
-        continue;
+        return;
       }
 
       const transformed = transformCodexEvent(event);
@@ -444,13 +427,72 @@ async function queryCodex(
           error: terminalFailure
         });
       }
+    };
 
-      // Extract and send token usage if available (normalized to match Claude format)
-      if (event.type === 'turn.completed') {
-        const tokenBudget = extractCodexTokenBudget(event);
-        if (tokenBudget) {
-          sendMessage(ws, createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget, sessionId: capturedSessionId || sessionId || null, provider: 'codex' }));
+    const hasQuestionReply = typeof onCodexQuestionReply === 'function';
+    const browserChat = hasQuestionReply && codexInteractiveBrowser !== false;
+    const getSharedThread = () => useSharedCodex && providerSessionId ? findSharedCodexThread(providerSessionId) : null;
+    let shared = await getSharedThread();
+    if (sessionId && (browserChat || shared)) {
+      const retryUntil = Date.now() + 75_000;
+      let reportedWait = false;
+      while (!abortController.signal.aborted) {
+        try {
+          await codexInteractive.run({
+            sessionId,
+            threadId: providerSessionId,
+            cwd: workingDirectory,
+            model: resolvedModel,
+            effort: resolvedEffort,
+            sandbox: sandboxMode,
+            approvalPolicy,
+            input: interactiveInput(turnInput),
+            signal: abortController.signal,
+            writer: ws,
+            followUp: hasQuestionReply ? onCodexQuestionReply : async () => false,
+            publishQuestion: onCodexQuestionEvent,
+            onEvent: handleEvent,
+            shared: shared?.connection,
+          });
+          break;
+        } catch (error) {
+          if (!browserChat || !providerSessionId || turnStarted || !isWriterConflict(error) || Date.now() >= retryUntil) throw error;
+          if (!reportedWait) {
+            sendMessage(ws, createNormalizedMessage({ kind: 'status', provider: 'codex', sessionId, text: 'Waiting for Codex to release this session…' }));
+            reportedWait = true;
+          }
+          await wait(2_500, undefined, { signal: abortController.signal });
+          shared = await getSharedThread();
         }
+      }
+    } else {
+      // Non-interactive callers keep the SDK's existing exec transport.
+      const cli = resolveCodexCli();
+      const codex = cli?.source === 'user'
+        ? new Codex({ codexPathOverride: cli.executablePath, env: createCodexProcessEnv(cli) })
+        : new Codex();
+      const threadOptions: ThreadOptions = {
+        workingDirectory,
+        skipGitRepoCheck: true,
+        sandboxMode,
+        approvalPolicy,
+        model: resolvedModel,
+        modelReasoningEffort: resolvedEffort,
+      };
+      thread = providerSessionId ? codex.resumeThread(providerSessionId, threadOptions) : codex.startThread(threadOptions);
+      const streamedTurn = await thread.runStreamed(turnInput, { signal: abortController.signal });
+      let completed = false;
+      for await (const event of streamedTurn.events) {
+        if (abortController.signal.aborted) break;
+        if (event.type === 'turn.completed') completed = true;
+        else handleEvent(event);
+      }
+      const threadId = capturedSessionId || thread.id;
+      if (completed && threadId && !abortController.signal.aborted) {
+        // Once the SDK stream has closed, the native rollout can supply the
+        // same snapshot used when opening or refreshing the conversation.
+        const tokenBudget = await providerTokenUsageService.getCodexThreadUsage(threadId, sessionId).catch(() => null);
+        if (!abortController.signal.aborted) sendTokenBudget(tokenBudget);
       }
     }
 
@@ -462,10 +504,10 @@ async function queryCodex(
       sendMessage(ws, createCompleteMessage({
         provider: 'codex',
         sessionId: capturedSessionId || sessionId || null,
-        actualSessionId: capturedSessionId || thread.id || sessionId || null,
+        actualSessionId: capturedSessionId || thread?.id || sessionId || null,
         exitCode: terminalFailure ? 1 : 0,
       }));
-      if (!terminalFailure) {
+      if (!terminalFailure && !handedOff) {
         notifyRunStopped({
           userId: ws?.userId || null,
           provider: 'codex',
@@ -487,23 +529,28 @@ async function queryCodex(
       runError.message.toLowerCase().includes('aborted');
 
     if (!wasAborted) {
-      console.error('[Codex] Error:', error);
+      const writerBusy = !turnStarted && isWriterConflict(runError);
+      if (!writerBusy) console.error('[Codex] Error:', error);
 
       if (!errorSurfaced) {
         // Check if Codex SDK is available for a clearer error message
         const installed = await context.isProviderInstalled();
-        const errorContent = !installed
+        const errorContent = writerBusy
+          ? 'This Codex session is still open in another process.'
+          : runError instanceof AppError && runError.code === 'CODEX_RPC_UNCONFIRMED'
+          ? 'Codex may have received the message. Check the Codex session before sending it again.'
+          : !installed
           ? 'Codex CLI is not configured. Please set up authentication first.'
           : runError.message;
 
-        sendMessage(ws, createNormalizedMessage({ kind: 'error', content: errorContent, sessionId: capturedSessionId || sessionId || null, provider: 'codex' }));
+        sendMessage(ws, createNormalizedMessage({ kind: 'error', content: errorContent, ...(writerBusy ? { code: 'codex_thread_busy' } : {}), sessionId: capturedSessionId || sessionId || null, provider: 'codex' }));
       }
       sendMessage(ws, createCompleteMessage({
         provider: 'codex',
         sessionId: capturedSessionId || sessionId || null,
         exitCode: 1,
       }));
-      if (!terminalFailure) {
+      if (!terminalFailure && !writerBusy) {
         notifyRunFailed({
           userId: ws?.userId || null,
           provider: 'codex',
@@ -527,6 +574,59 @@ async function queryCodex(
         session.status = session.status === 'aborted' ? 'aborted' : 'completed';
       }
     }
+  }
+}
+
+async function steerCodex(sessionId: string, command: string, options: AnyRecord, context: ProviderRuntimeContext) {
+  const prompt = appendFilesInputTag(command, options.files);
+  const images = normalizeImageDescriptors(options.images);
+  const input = interactiveInput(images.length > 0 ? buildCodexInputItems(prompt.trim() ? prompt : CODEX_IMAGE_ONLY_PROMPT, images, options.cwd) : prompt);
+  try {
+    if (await codexInteractive.steer(sessionId, input, options.messageId, options.onUncertain)) return true;
+  } catch (error) {
+    if (error instanceof AppError && /expected active turn|no active turn|not steerable/i.test(error.message)) return false;
+    throw error;
+  }
+
+  const threadId = context.resolveProviderSessionId(sessionId);
+  const shared = threadId && await findSharedCodexThread(threadId);
+  if (!threadId || !shared || !shared.active) return false;
+  const { connection } = shared;
+  const turns = readObjectRecord(await connection.call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc' }).catch(() => null));
+  const turn = turns?.data?.[0];
+  if (turn?.status !== 'inProgress' || typeof turn.id !== 'string') return false;
+  const release = await subscribeSharedCodexThread(connection, threadId).catch(() => null);
+  if (!release) return false;
+  const finish = () => {
+    clearTimeout(timeout);
+    removeNotification();
+    removeExit();
+    void release();
+  };
+  const unconfirmed = () => {
+    options.onUncertain?.();
+    finish();
+  };
+  const removeExit = connection.onExit(unconfirmed);
+  const timeout = setTimeout(unconfirmed, 10 * 60_000);
+  timeout.unref();
+  const removeNotification = connection.onNotification((method, params) => {
+    const itemEvent = readObjectRecord(params);
+    if (itemEvent?.threadId !== threadId) return;
+    if (method === 'item/started' && itemEvent.item?.type === 'userMessage' && itemEvent.item.clientId === options.messageId) {
+      options.onDelivered?.();
+      finish();
+    } else if (method === 'turn/completed' && itemEvent.turn?.id === turn.id) {
+      finish();
+    }
+  });
+  try {
+    await connection.call('turn/steer', { threadId, expectedTurnId: turn.id, input, clientUserMessageId: options.messageId });
+    return true;
+  } catch (error) {
+    if (!(error instanceof AppError && error.code === 'CODEX_RPC_UNCONFIRMED')) finish();
+    if (error instanceof AppError && /expected active turn|no active turn|not steerable/i.test(error.message)) return false;
+    throw error;
   }
 }
 
@@ -592,6 +692,12 @@ async function askCodexSideQuestion(
 export const codexRuntime = {
   run: queryCodex,
   abort: abortCodexSession,
+  steer: steerCodex,
+  async hasExternalTurn(providerSessionId: string) {
+    return (await findSharedCodexThread(providerSessionId))?.active === true;
+  },
+  listExternalRuns: listActiveCodexThreads,
+  permissions: { resolve: codexInteractive.resolve, listPending: codexInteractive.listPending },
   askSideQuestion: askCodexSideQuestion,
 };
 

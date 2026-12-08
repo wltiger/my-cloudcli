@@ -141,6 +141,30 @@ test('a queued message is sent by the server without a browser connection', asyn
   });
 });
 
+test('a Codex writer conflict restores the queued message and backs off the next dispatch', async () => {
+  await withIsolatedDatabase(async (userId) => {
+    const waiting = { content: 'continue once the Codex writer releases', attachments: [] };
+    sessionDraftsDb.saveDraft(userId, SESSION_ID, { text: '', queuedMessage: waiting });
+    let calls = 0;
+    const runtime = {
+      hasRuntime: () => true,
+      hasBackgroundWork: () => false,
+      run: async (_provider: string, _text: string, _options: unknown, writer: { send(value: unknown): void }) => {
+        calls += 1;
+        writer.send({ kind: 'error', code: 'codex_thread_busy', provider: 'codex', sessionId: SESSION_ID });
+      },
+    } as never;
+    try {
+      assert.equal(await dispatchQueuedMessages(runtime, SESSION_ID), 1);
+      assert.deepEqual(sessionDraftsDb.listQueuedMessages(SESSION_ID)[0]?.queuedMessage, waiting);
+      assert.equal(await dispatchQueuedMessages(runtime, SESSION_ID), 0);
+      assert.equal(calls, 1);
+    } finally {
+      closeScheduledMessageDispatcher();
+    }
+  });
+});
+
 test('a queued message stays pending while its session is busy', async () => {
   await withIsolatedDatabase(async (userId) => {
     sessionDraftsDb.saveDraft(userId, SESSION_ID, {

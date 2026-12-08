@@ -119,6 +119,8 @@
   "agentPrompts": {
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
+    "confirmDiscard": "放弃未回答的问题",
+    "sendingAnswers": "正在发送答案…",
     "alwaysAllow": "始终允许",
     "alwaysAllowCovers": "“始终允许”适用于"
   },
@@ -201,12 +203,15 @@
       "title_other": "{{count}} 个文件无法添加为附件",
       "tooLarge": "超过了 {{maxSize}} MB 的大小限制",
       "tooMany": "超出了最多 {{maxCount}} 个附件的数量限制",
+      "restoreFailed": "部分附件恢复失败，请重新添加后再发送。",
       "dismiss": "关闭"
     },
     "steer": {
       "label": "追加指令",
       "sending": "发送中…",
       "willRead": "{{provider}} 将在下次调用工具时读取",
+      "uncertain": "投递状态待确认，请先查看会话再重发。",
+      "restore": "恢复草稿",
       "attachments_one": "已附加 {{count}} 个文件",
       "attachments_other": "已附加 {{count}} 个文件"
     }

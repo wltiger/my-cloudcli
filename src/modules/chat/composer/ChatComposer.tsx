@@ -121,6 +121,7 @@ type ChatComposerProps = {
   supportsSteering?: boolean;
   /** Messages sent into the running turn that the agent has not read yet, each shown as a card above the composer until its echo lands in the transcript. */
   pendingSteers?: PendingSteer[];
+  onRestoreSteer?: (steer: PendingSteer) => void;
   attachedFiles: File[];
   onRemoveAttachment: (index: number) => void;
   /** Files the latest attach attempt refused (too large, or past the count limit), listed in a notice above the chips. */
@@ -209,6 +210,7 @@ export default function ChatComposer({
   supportsSideQuestions,
   supportsSteering = false,
   pendingSteers = NO_PENDING_STEERS,
+  onRestoreSteer,
   attachedFiles,
   onRemoveAttachment,
   attachmentRejections,
@@ -304,7 +306,8 @@ export default function ChatComposer({
   // Detect if an interactive panel that takes the person's answer is active:
   // a question from the agent, or an MCP server's request for input.
   const hasQuestionPanel = pendingPermissionRequests.some(
-    (r) => r.toolName === 'AskUserQuestion' || r.toolName === MCP_ELICITATION_TOOL_NAME
+    (r) => (r.toolName === 'AskUserQuestion' && (r.context as { answerFormat?: string } | undefined)?.answerFormat !== 'codex-async')
+      || r.toolName === MCP_ELICITATION_TOOL_NAME
   );
 
   // Hide the thinking/status bar while any permission request is pending
@@ -400,7 +403,7 @@ export default function ChatComposer({
       />
 
       {pendingSteers.map((steer) => (
-        <SteeredMessageCard key={steer.messageId} steer={steer} providerLabel={providerLabel} />
+        <SteeredMessageCard key={steer.messageId} steer={steer} providerLabel={providerLabel} onRestore={onRestoreSteer} />
       ))}
 
       {queuedDraft && (

@@ -42,6 +42,10 @@ type ChatRun = {
    * otherwise could not tell a refusal from a turn that went through.
    */
   refusedBackgroundWork: boolean;
+  /** Codex refused to acquire the writer before any input was sent. */
+  codexThreadBusy: boolean;
+  /** Originating browser send to identify the result after a reconnect. */
+  clientSendId?: string;
 };
 
 /**
@@ -67,6 +71,9 @@ const MAX_BUFFERED_EVENTS_PER_RUN = 5000;
  * path all consult it instead of asking each provider runtime individually.
  */
 const runs = new Map<string, ChatRun>();
+
+// Receipts outlive the run slot so a new queued turn cannot hide a refusal from a reloaded tab.
+const codexSendResults = new Map<string, Map<string, boolean>>();
 
 /**
  * Every socket that has subscribed to a session, kept per session for as long
@@ -166,6 +173,9 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
   if (message.kind === 'error' && (message as { code?: unknown }).code === 'background_work_not_kept') {
     run.refusedBackgroundWork = true;
   }
+  if (message.kind === 'error' && (message as { code?: unknown }).code === 'codex_thread_busy') {
+    run.codexThreadBusy = true;
+  }
 
   run.lastSeq += 1;
 
@@ -173,6 +183,9 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     ...message,
     sessionId: run.appSessionId,
     seq: run.lastSeq,
+    ...(run.clientSendId && (message.kind === 'complete' || (message.kind === 'error' && run.codexThreadBusy))
+      ? { clientSendId: run.clientSendId }
+      : {}),
   };
 
   if (message.kind === 'complete') {
@@ -181,6 +194,16 @@ function decorateAndRecordEvent(run: ChatRun, message: NormalizedMessage): Norma
     outbound.actualSessionId = run.appSessionId;
     run.status = 'completed';
     run.completedAt = Date.now();
+    if (run.clientSendId) {
+      const clientSendId = run.clientSendId;
+      const receipts = codexSendResults.get(run.appSessionId) ?? new Map<string, boolean>();
+      codexSendResults.set(run.appSessionId, receipts);
+      receipts.set(clientSendId, run.codexThreadBusy);
+      setTimeout(() => {
+        receipts.delete(clientSendId);
+        if (receipts.size === 0 && codexSendResults.get(run.appSessionId) === receipts) codexSendResults.delete(run.appSessionId);
+      }, COMPLETED_RUN_RETENTION_MS).unref?.();
+    }
     evictRunLater(run);
     notifyRunSettled(run.appSessionId);
   }
@@ -293,6 +316,7 @@ export const chatRunRegistry = {
      */
     connection: RealtimeClientConnection | null;
     userId: string | number | null;
+    clientSendId?: string;
   }): ChatRun | null {
     // Turn-in-flight only, on purpose. A session whose previous turn left
     // background work behind is admitted like any other: the provider runtime
@@ -316,6 +340,8 @@ export const chatRunRegistry = {
       startedAt: Date.now(),
       completedAt: null,
       refusedBackgroundWork: false,
+      codexThreadBusy: false,
+      clientSendId: input.clientSendId,
     };
 
     run.writer = new ChatSessionWriter({
@@ -488,9 +514,21 @@ export const chatRunRegistry = {
     watchers.add(connection);
   },
 
+  /** Sends session-scoped updates from the chat gateway even after the original run has been evicted. */
+  publishToSession(appSessionId: string, event: NormalizedMessage): void {
+    const payload = JSON.stringify({ ...event, sessionId: appSessionId });
+    for (const connection of watchersOf(appSessionId)) connection.send(payload);
+  },
+
+  /** Supplies recent Codex send receipts to chat subscribers after a reload. */
+  getCodexSendResults(appSessionId: string): Array<{ clientSendId: string; refused: boolean }> {
+    return Array.from(codexSendResults.get(appSessionId) ?? [], ([clientSendId, refused]) => ({ clientSendId, refused }));
+  },
+
   clearAll(): void {
     runs.clear();
     sessionWatchers.clear();
     backgroundWorkSessions.clear();
+    codexSendResults.clear();
   },
 };

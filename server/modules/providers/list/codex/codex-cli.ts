@@ -1,9 +1,11 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import type { CliVersionProbe } from '@/shared/types.js';
-import { isNewerVersion, probeCliVersion } from '@/shared/utils.js';
+import { isNewerVersion, parseCliVersion, probeCliVersion } from '@/shared/utils.js';
 
 /**
  * Which Codex CLI CloudCLI runs.
@@ -56,6 +58,7 @@ type CodexCli = {
 };
 
 type NativeCodex = Pick<CodexCli, 'executablePath' | 'pathDirs'>;
+type CodexInstallation = Omit<CodexCli, 'probe'>;
 
 function isFile(filePath: string): boolean {
   try {
@@ -138,7 +141,7 @@ function describeCodexPackage(packageRoot: string): { launcherPath: string; nati
   return native ? { launcherPath, native } : null;
 }
 
-function describeBundledCodexCli(): CodexCli | null {
+function describeBundledCodexCli(): CodexInstallation | null {
   let packageRoot: string;
   try {
     packageRoot = path.dirname(createRequire(import.meta.url).resolve(`${CODEX_PACKAGE_NAME}/package.json`));
@@ -155,7 +158,6 @@ function describeBundledCodexCli(): CodexCli | null {
     commandArgs: [codexPackage.launcherPath],
     displayCommand: codexPackage.launcherPath,
     ...codexPackage.native,
-    probe: probeCliVersion(codexPackage.native.executablePath),
   };
 }
 
@@ -193,7 +195,7 @@ function findCodexOnPath(env: NodeJS.ProcessEnv): string | null {
  * symlink, Homebrew, a bun or pnpm shim) is run as it is; when it resolves
  * into a release folder, that folder's helpers go on PATH as well.
  */
-function describeUserCodexCli(pathEntry: string): CodexCli | null {
+function describeUserCodexCli(pathEntry: string): CodexInstallation | null {
   let realPath: string;
   try {
     realPath = fs.realpathSync(pathEntry);
@@ -219,7 +221,6 @@ function describeUserCodexCli(pathEntry: string): CodexCli | null {
       commandArgs: [codexPackage.launcherPath],
       displayCommand: pathEntry,
       ...codexPackage.native,
-      probe: probeCliVersion(codexPackage.native.executablePath),
     };
   }
 
@@ -231,7 +232,6 @@ function describeUserCodexCli(pathEntry: string): CodexCli | null {
     displayCommand: pathEntry,
     executablePath: pathEntry,
     pathDirs: path.basename(path.dirname(realPath)) === 'bin' && isDirectory(releaseHelpers) ? [releaseHelpers] : [],
-    probe: probeCliVersion(pathEntry),
   };
 }
 
@@ -242,7 +242,8 @@ function describeUserCodexCli(pathEntry: string): CodexCli | null {
  */
 export function findUserCodexCli(env: NodeJS.ProcessEnv = process.env): CodexCli | null {
   const pathEntry = findCodexOnPath(env);
-  return pathEntry ? describeUserCodexCli(pathEntry) : null;
+  const install = pathEntry ? describeUserCodexCli(pathEntry) : null;
+  return install ? { ...install, probe: probeCliVersion(install.executablePath) } : null;
 }
 
 /**
@@ -255,11 +256,35 @@ export function findUserCodexCli(env: NodeJS.ProcessEnv = process.env): CodexCli
 export function resolveCodexCli(env: NodeJS.ProcessEnv = process.env): CodexCli | null {
   const user = findUserCodexCli(env);
   const bundled = describeBundledCodexCli();
+  return selectCodexCli(user, bundled ? { ...bundled, probe: probeCliVersion(bundled.executablePath) } : null);
+}
+
+function selectCodexCli(user: CodexCli | null, bundled: CodexCli | null): CodexCli | null {
   const userVersion = user?.probe.version;
   if (user && userVersion && !(bundled?.probe.version && isNewerVersion(bundled.probe.version, userVersion))) {
     return user;
   }
   return bundled ?? user;
+}
+
+const execFileAsync = promisify(execFile);
+
+/** Used by the daemon client to resolve its native proxy without blocking server polling. */
+export async function resolveCodexProxyCli(): Promise<CodexCli | null> {
+  const userPath = findCodexOnPath(process.env);
+  const [user, bundled] = await Promise.all([
+    userPath ? describeUserCodexCli(userPath) : null,
+    describeBundledCodexCli(),
+  ].map(async (install): Promise<CodexCli | null> => {
+    if (!install) return null;
+    try {
+      const { stdout } = await execFileAsync(install.executablePath, ['--version'], { timeout: 5000, windowsHide: true });
+      return { ...install, probe: { installed: true, exitCode: 0, version: parseCliVersion(stdout) } };
+    } catch {
+      return { ...install, probe: { installed: false, exitCode: null, version: null } };
+    }
+  }));
+  return selectCodexCli(user, bundled);
 }
 
 /**

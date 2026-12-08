@@ -65,6 +65,43 @@ const otherField = (container: HTMLElement) => {
   return field as HTMLTextAreaElement;
 };
 
+test('Codex async panel renders four questions, six choices and a text-only answer', () => {
+  const onDecision = vi.fn();
+  const request = makeRequest([
+    { question: 'First question', options: ['A', 'B', 'C', 'D', 'E', 'F'].map((label) => ({ label })) },
+    questionA,
+    questionB,
+    { question: 'Text only', options: [] },
+  ]);
+  request.context = { answerFormat: 'codex-async' };
+  const { container } = render(<AskUserQuestionPanel request={request} onDecision={onDecision} />);
+  for (const label of ['A', 'B', 'C', 'D', 'E', 'F']) assert.ok(screen.getByText(label));
+  assert.ok((screen.getByRole('button', { name: /Next/ }) as HTMLButtonElement).disabled);
+  for (const label of ['F', 'Vue', 'Zustand']) {
+    fireEvent.click(screen.getByText(label));
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+  }
+  assert.ok(screen.getByText('Text only'));
+  assert.equal(screen.queryByText('Other...'), null);
+  assert.ok((screen.getByRole('button', { name: /Submit/ }) as HTMLButtonElement).disabled);
+  fireEvent.change(otherField(container), { target: { value: 'Free text' } });
+  fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+  assert.deepEqual(onDecision.mock.calls, [['req-1', { allow: true, updatedInput: { answers: [['F'], ['Vue'], ['Zustand'], ['Free text']] } }]]);
+});
+
+test('Codex restores a submitted answer after reload when delivery failed', () => {
+  const request = makeRequest([{ question: 'Text only', options: [] }]);
+  request.context = { answerFormat: 'codex-async', answerError: 'Try submitting again', answerDraft: ['Saved answer'] };
+  const onDecision = vi.fn();
+  const { container } = render(<AskUserQuestionPanel request={request} onDecision={onDecision} />);
+  assert.equal(otherField(container).value, 'Saved answer');
+  assert.ok(screen.getByRole('alert'));
+  fireEvent.keyDown(container.querySelector('[tabindex="-1"]')!, { key: 'Escape' });
+  assert.equal(onDecision.mock.calls.length, 0);
+  fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+  assert.deepEqual(onDecision.mock.calls, [['req-1', { allow: true, updatedInput: { answers: [['Saved answer']] } }]]);
+});
+
 test('Enter in the field is a line break — it neither advances nor submits', () => {
   const { container, onDecision } = renderPanel([questionA, questionB]);
   activateOther(container);

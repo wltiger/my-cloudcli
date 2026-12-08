@@ -1,7 +1,19 @@
-type SessionListener = (sessionId: string) => void;
+type SessionListener = (sessionId: string, clientSendId?: string) => void;
 
 const refusedListeners = new Set<SessionListener>();
 const settledListeners = new Set<SessionListener>();
+const codexWriterListeners = new Set<SessionListener>();
+
+/** Restores the browser's send when Codex refused the writer before reading it. */
+export function notifyCodexWriterRefused(sessionId: string, clientSendId?: string): void {
+  codexWriterListeners.forEach((listener) => listener(sessionId, clientSendId));
+}
+
+/** Used by the composer to keep a refused Codex send available for another attempt. */
+export function subscribeCodexWriterRefused(listener: SessionListener): () => void {
+  codexWriterListeners.add(listener);
+  return () => { codexWriterListeners.delete(listener); };
+}
 
 /**
  * Tells the composer that the server refused a send because the session's
@@ -26,8 +38,8 @@ export function subscribeBackgroundWorkRefused(listener: SessionListener): () =>
  * and must be dropped, or a later refusal of someone else's send (another tab,
  * a queued message the server sends) would put this old message back.
  */
-export function notifyRunSettled(sessionId: string): void {
-  settledListeners.forEach((listener) => listener(sessionId));
+export function notifyRunSettled(sessionId: string, clientSendId?: string): void {
+  settledListeners.forEach((listener) => listener(sessionId, clientSendId));
 }
 
 export function subscribeRunSettled(listener: SessionListener): () => void {

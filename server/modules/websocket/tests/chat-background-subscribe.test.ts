@@ -9,6 +9,7 @@ import { closeConnection, initializeDatabase, sessionsDb } from '@/modules/datab
 import { handleChatConnection } from '@/modules/websocket/services/chat-websocket.service.js';
 import { chatRunRegistry } from '@/modules/websocket/services/chat-run-registry.service.js';
 import { connectedClients } from '@/modules/websocket/services/websocket-state.service.js';
+import { AppError, createNormalizedMessage } from '@/shared/utils.js';
 
 /**
  * A session's turn ends while its agents, workflow or backgrounded command are
@@ -114,6 +115,65 @@ test('a tab that subscribes to an idle session is not attached to its old run', 
 
     run.writer.send({ kind: 'task_status', provider: 'claude', sessionId: 'native-1', event: 'notification', taskId: 't1', status: 'completed' } as never);
     assert.ok(!newTab.frames.some((frame) => frame.kind === 'task_status'));
+  });
+});
+
+test('an idle subscription can receive the outcome of a Codex question from a finished run', async () => {
+  await withIsolatedDatabase(async () => {
+    const newTab = createFakeSocket();
+    handleChatConnection(newTab as never, { user: { id: 1 } } as never, {
+      runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never,
+    });
+    newTab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID }] }));
+    await settle();
+    chatRunRegistry.publishToSession(SESSION_ID, createNormalizedMessage({
+      kind: 'permission_resolved', provider: 'codex', sessionId: SESSION_ID, requestId: 'answered-question',
+    }));
+    assert.equal(newTab.frames.at(-1)?.requestId, 'answered-question');
+    assert.equal(newTab.frames.at(-1)?.kind, 'permission_resolved');
+  });
+});
+
+test('a reconnect receives the Codex refusal even after the next run took over', async () => {
+  await withIsolatedDatabase(async () => {
+    const clientSendId = '822a4043-b169-4914-941e-f11680143258';
+    const runInput = { appSessionId: SESSION_ID, provider: 'codex' as const, providerSessionId: 'native-1', connection: null, userId: 1 };
+    const refused = chatRunRegistry.startRun({ ...runInput, clientSendId });
+    assert.ok(refused);
+    refused.writer.send(createNormalizedMessage({ kind: 'error', provider: 'codex', sessionId: SESSION_ID, code: 'codex_thread_busy' }));
+    refused.writer.sendComplete({ exitCode: 1 });
+    assert.ok(chatRunRegistry.startRun(runInput));
+
+    const tab = createFakeSocket();
+    handleChatConnection(tab as never, { user: { id: 1 } } as never, {
+      runtime: { hasBackgroundWork: () => false, getPendingApprovalsForSession: () => [] } as never,
+    });
+    tab.emit('message', JSON.stringify({ type: 'chat.subscribe', sessions: [{ sessionId: SESSION_ID }] }));
+    await settle();
+    assert.deepEqual(tab.frames[0]?.codexSendResults, [{ clientSendId, refused: true }]);
+  });
+});
+
+test('Codex steering reports an explicit failure and ambiguous delivery against the original message', async () => {
+  await withIsolatedDatabase(async () => {
+    const sessionId = 'terminal-codex';
+    const messageId = 'b2fbc943-97fc-4306-9365-6d02d8e180b4';
+    sessionsDb.createAppSession(sessionId, 'codex', '/tmp/project');
+    const tab = createFakeSocket();
+    let failure: Error = new Error('Codex rejected the input');
+    handleChatConnection(tab as never, { user: { id: 1 } } as never, {
+      runtime: { hasRuntime: () => true, steer: async () => { throw failure; } } as never,
+    });
+    const send = () => tab.emit('message', JSON.stringify({ type: 'chat.steer', sessionId, messageId, content: 'change direction' }));
+    send();
+    await settle();
+    assert.equal(tab.frames.at(-1)?.code, 'STEER_FAILED');
+    assert.equal(tab.frames.at(-1)?.messageId, messageId);
+    failure = new AppError('Lost receipt', { code: 'CODEX_RPC_UNCONFIRMED' });
+    send();
+    await settle();
+    assert.equal(tab.frames.at(-1)?.code, 'STEER_DELIVERY_UNKNOWN');
+    assert.equal(tab.frames.at(-1)?.messageId, messageId);
   });
 });
 

@@ -40,6 +40,7 @@ const sessionsSending = new Set<string>();
  * on the same session from racing onRunSettled calls.
  */
 const queuedSending = new Set<string>();
+const queuedRetryAfter = new Map<string, number>();
 
 function readOptions(raw: string): Record<string, unknown> {
   try {
@@ -78,6 +79,13 @@ async function sendClaimedQueuedMessage(
     sessionDraftsDb.restoreQueuedMessage(candidate);
     return;
   }
+  if (result.codexThreadBusy) {
+    // The prompt never reached Codex. Preserve the claim and wait for the
+    // poll rather than immediately claiming it again from the settle hook.
+    queuedRetryAfter.set(candidate.sessionId, Date.now() + POLL_INTERVAL_MS);
+    sessionDraftsDb.restoreQueuedMessage(candidate);
+    return;
+  }
   // Fork entry 31: the process holding background work refused it.
   if (restoreRefusedQueuedMessage(candidate, result)) {
     return;
@@ -98,6 +106,7 @@ function isQueuedMessageBlocked(
   if (sessionsSending.has(candidate.sessionId) || queuedSending.has(candidate.sessionId)) {
     return true;
   }
+  if ((queuedRetryAfter.get(candidate.sessionId) ?? 0) > Date.now()) return true;
   return queuedMessageMustWait(candidate, runtime);
 }
 
@@ -111,6 +120,10 @@ export async function dispatchQueuedMessages(
   runtime: ProviderRuntimeGateway,
   sessionId?: string,
 ): Promise<number> {
+  const now = Date.now();
+  for (const [key, retryAt] of queuedRetryAfter) {
+    if (retryAt <= now) queuedRetryAfter.delete(key);
+  }
   const candidates = sessionDraftsDb.listQueuedMessages(sessionId);
   let claimed = 0;
 
@@ -293,6 +306,7 @@ export function initializeScheduledMessageDispatcher(runtime: ProviderRuntimeGat
 }
 
 export function closeScheduledMessageDispatcher(): void {
+  queuedRetryAfter.clear();
   if (unsubscribeRunSettled) {
     unsubscribeRunSettled();
     unsubscribeRunSettled = null;
