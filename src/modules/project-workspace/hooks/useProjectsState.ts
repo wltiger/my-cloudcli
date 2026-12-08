@@ -541,6 +541,8 @@ export function useProjectsState({
 
   /** Guards the PWA relaunch redirect so it can only ever fire once per mount. */
   const pwaSessionRestoreRef = useRef(false);
+  /** The id that redirect opened, so a stale one can be left again (see the lookup below). */
+  const pwaRestoredSessionIdRef = useRef<string | null>(null);
 
   // Restore the last open session when the app is relaunched from a home-screen
   // icon. This runs before the project list arrives so the picker never flashes;
@@ -562,6 +564,7 @@ export function useProjectsState({
 
     const lastActiveSessionId = readLastActiveSessionId();
     if (lastActiveSessionId) {
+      pwaRestoredSessionIdRef.current = lastActiveSessionId;
       navigate(`/session/${lastActiveSessionId}`, { replace: true });
     }
   }, [navigate, sessionId]);
@@ -1061,6 +1064,13 @@ export function useProjectsState({
         // chat state stays alive (without a `selectedSession`, chat clears
         // `currentSessionId` and stops reading the session store).
         const fallbackProject = selectedProjectRef.current;
+        if (!fallbackProject && pwaRestoredSessionIdRef.current === sessionId) {
+          // The relaunch redirect opened this id, not the user: go back to the
+          // plain launch it replaced, where a single project is auto-selected.
+          pwaRestoredSessionIdRef.current = null;
+          navigate('/', { replace: true });
+          return;
+        }
         if (!fallbackProject || selectedSessionRef.current?.id === sessionId) {
           return;
         }
