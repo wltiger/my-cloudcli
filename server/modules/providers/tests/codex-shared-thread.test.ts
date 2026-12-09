@@ -58,6 +58,7 @@ test('a browser send retries an explicit pre-turn writer conflict without replay
       require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
         const request = JSON.parse(line);
         if (request.method === 'initialize') send({ id: request.id, result: {} });
+        if (request.method === 'experimentalFeature/list') send({ id: request.id, result: { data: [] } });
         if (request.method === 'thread/resume') {
           if (${launches === 1}) send({ id: request.id, error: { code: -32600, message: 'thread ' + id + ' already has an active writer' } });
           else send({ id: request.id, result: { thread: { id } } });

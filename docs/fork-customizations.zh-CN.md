@@ -685,7 +685,7 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 
 **为什么改：** 单选题里，选中的选项和自己写的 Other 只能留一个，想给选择加一句说明就得放弃选择。Claude 的 CLI 本来就有这个字段：`AskUserQuestion` 接受 `annotations[问题].notes`，发给模型的是 `"<问题>"="<答案>" notes: <补充>`（没选选项时是 `"<问题>"=(no option selected) notes: <补充>`）。终端只在带 preview 的问题上提供它（按 `n`），网页面板从来没发过。
 
-**和官方的差异：** 每道题的选项下面都有一行 `[n] + 补充说明`，「只许选选项」（`custom: false`）的题也有。按 `n` 或点它打开多行输入框，按键和 Other 框一样（Enter 换行，Ctrl/Cmd+Enter 下一题或提交）；补充和 Other 互不影响，只写补充也能提交，写过补充的题回来时自动展开。Claude 收到 `updatedInput.annotations`（一题都没写补充就不带）。OpenCode 的问题工具没有这个字段，所以一题的补充作为它标签列表里末尾的一项 `notes: …` 发出（模型读到 `"<问题>"="<选项>, notes: …"`），sessions provider 再把末尾的 `notes: ` 项拆回 `toolInput.annotations` 给卡片用。接受的歧义：OpenCode 的 Other 答案本身以 `notes: ` 开头、后面又没写补充时，会显示成补充。卡片在运行中和刷新后都显示「补充：」一行，Claude 这边不做任何解析：运行中的 SDK 帧（`tool_use_result`）和 transcript（`toolUseResult`）都带结构化的 `annotations`（2026-11-11 在 SDK 0.3.322 上用真实回合核对过）。只写了补充的题算已回答（不显示 Skipped，标题计数算上）。焦点规则（在 hook 里）：补充框在打开时、切题时、切全屏时取得焦点；Other 也开着时，只有最后打字的是补充框才取得焦点（按打字记录，不按获得焦点记录，因为面板会自己去聚焦 Other）；点选项永远不会把焦点拽进补充框。
+**和官方的差异：** 每道题的选项下面都有一行 `[n] + 补充说明`，「只许选选项」（`custom: false`）的题也有。按 `n` 或点它打开多行输入框，按键和 Other 框一样（Enter 换行，Ctrl/Cmd+Enter 下一题或提交）；补充和 Other 互不影响，只写补充也能提交，写过补充的题回来时自动展开。Claude 收到 `updatedInput.annotations`（一题都没写补充就不带）。OpenCode 的问题工具没有这个字段，所以一题的补充作为它标签列表里末尾的一项 `notes: …` 发出（模型读到 `"<问题>"="<选项>, notes: …"`），sessions provider 再把末尾的 `notes: ` 项拆回 `toolInput.annotations` 给卡片用。接受的歧义：OpenCode 的 Other 答案本身以 `notes: ` 开头、后面又没写补充时，会显示成补充。Codex（第 44 条）用它自己的写法 `user_note: <补充>`：面板把 Codex 的问题按标签列表加 `annotations` 发出，服务端把补充加成答案里多出的一项（同步提问），或者答案文字末尾的一行（异步提问）。异步答案发送失败时，服务端的 `answerDraft` 按题把补充和答案存在一起（`{ answer, notes }`），面板会把它们放回去。卡片在运行中和刷新后都显示「补充：」一行，Claude 这边不做任何解析：运行中的 SDK 帧（`tool_use_result`）和 transcript（`toolUseResult`）都带结构化的 `annotations`（2026-11-11 在 SDK 0.3.322 上用真实回合核对过）。只写了补充的题算已回答（不显示 Skipped，标题计数算上）。焦点规则（在 hook 里）：补充框在打开时、切题时、切全屏时取得焦点；Other 也开着时，只有最后打字的是补充框才取得焦点（按打字记录，不按获得焦点记录，因为面板会自己去聚焦 Other）；点选项永远不会把焦点拽进补充框。
 
 **同步官方时怎么办：** 两边都留。本 fork 自有的文件不会冲突；官方文件里的接入都是新增。如果官方重做了面板，把 `useAskQuestionNotes` 的调用重新放在面板自己的焦点 effect（容器和 Other）**之后**（React 按调用顺序跑 effect，hook 必须最后跑，才能把焦点还给补充框），再接上输入框渲染、提交里的 `annotations` 和 Other 框 `onChange` 里的 `markOtherTyped()`。顺序错了的话，切全屏后敲的数字会去选选项、Enter 会把写了一半的补充提交出去。如果官方自己做了补充功能，用官方的并撤掉这一条；只有官方没处理 OpenCode 的答案时，才保留 OpenCode 末尾项的约定。
 
@@ -737,12 +737,17 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 
 - **共享会话。** 会话已加载在同一个本机 Codex 守护进程时，CloudCLI 用原生队列发送后续消息，用 `turn/steer` 向当前轮次追加指令。终端回合结束前，网页持续显示运行状态。明确拒绝时恢复草稿，投递无法确认时提示用户核对会话后再发送。
 - **写入锁恢复。** 浏览器发送在轮次启动前遇到明确的写入锁冲突，会重试约 75 秒。超时后，只要发送回执和已上传附件仍可用，刷新网页也能恢复原文和附件。服务器队列保留消息，等一段时间再试。
-- **普通模式提问。** 问题可以提供预设选项，也可以直接要求填写文字。回合结束或重连后仍可回答。Codex 确认接收后面板才关闭，发送失败时保留答案。
+- **普通模式提问像 Claude 一样等答案。** 每次 `thread/start` / `thread/resume` 时，CloudCLI 都传 `config: { "features.default_mode_request_user_input": true }`，让 Codex 在普通模式下也能用同步提问工具（有 header、选项带说明、有 Other）。CloudCLI 自己应答 `item/tool/requestUserInput` 这个服务端请求，一直等用户回答，不设时间上限；等待时问题面板替换输入框，和 Claude 一样。这个开关在 Codex 0.174 里是 `underDevelopment`（源码写着不适合外部使用），所以每轮开始前 CloudCLI 先读 `experimentalFeature/list`：开关不在了或已标成 `removed`，就改为发一条 `developerInstructions` 规则（所有问题都是必答；没有不依赖答案的事可做时，`sleep` 12 小时，没回复就接着睡）。Codex 只在组装上下文时读新的指令，所以这条规则只对新建的会话可靠。
+- **异步提问。** Codex 仍然可能用 `request_user_input_async` 提问，这个工具会马上返回；开关打开时 CloudCLI 不加规则，所以 Codex 可能等一会儿就按自己的假设往下做。问题可以提供预设选项，也可以直接要求填写文字。回合结束或重连后仍可回答。Codex 确认接收后面板才关闭，发送失败时保留答案。
+- **两种提问共同的行为。** Codex 一提问，聊天里就出现问题卡片，答案和补充发出后填进卡片。Esc 立刻跳过。没答的题按「跳过」回给 Codex：同步提问回空答案列表（Codex 自己的 TUI 也这样发），异步提问回 `(skipped)`。补充按 `user_note: …` 发（第 40 条）。历史记录把 `request_user_input_async` 显示成同样的卡片，把 `<send_user_message_question_reply>` 那条消息并进卡片，并去掉紧跟在问题后面的那次 `sleep`（回复之后或隔了别的工作的 sleep 不去掉）；对不上已知调用和题号的回复保留原消息。同步提问的卡片从调用结果里拆出 `user_note:` 项。历史卡片用调用 id 作为自己的 id，和实时卡片相同，所以从历史加载的卡片和实时推来的同一张卡片不会并排出现两次；还没人回答的异步卡片不带结果、也不带空的 `answers`，回合结束后再回答，答案照样能填进去。服务端还会把异步提问后紧接着的那次 `sleep` 的开始时间和时长放进请求（`context.wait`，按 sleep 的 item id 对应），界面暂时不显示，留给以后做倒计时。
+- **同步提问的生命周期。** 同步提问的更新走这一轮的 writer，重连的标签页会连同问题一起重放，所以已答的问题不会在那边重新弹出。这一轮一结束（正常结束、被停止或 app-server 退出）就取消它，而且在 app-server 关闭之前取消，迟到的回答不会显示成已接收。
+- **保密题。** 同步提问里标了 `isSecret` 的题，用遮住的单行输入框（`AskQuestionSecretField.tsx`），不存进面板草稿（第 46 条），实时卡片和历史卡片上答案显示成 `***`，也不显示补充。
+- **共享会话。** 同时在终端里打开的会话（由共享 daemon 服务）两样都加不上。
 - **上下文用量。** 实时和历史上下文用量从同一份快照读取 `last_token_usage` 和 `model_context_window`，用于显示当前上下文窗口的占用情况。
 
-**涉及文件。** 原生 App Server 连接和提问处理位于 [Codex 供应商模块](../server/modules/providers/list/codex/)。外部轮次、发送回执和追加指令结果详见 [WebSocket 协议](architecture/01-websocket-transport.md)。
+**涉及文件。** 原生 App Server 连接和提问处理位于 [Codex 供应商模块](../server/modules/providers/list/codex/)：`codex-interactive.provider.ts`（两种提问、开关检查和备选规则）和 `codex-question-history.ts`（历史卡片），都是本 fork 自有，另有本 fork 自有的 `src/modules/chat/tools/InteractiveRenderers/AskQuestionSecretField.tsx`；测试 `codex-sync-questions.test.ts`、`codex-question-history.test.ts`、`codex-async-questions.test.ts`。官方文件里的接入：`codex-app-server.client.ts`（一组 `onRequest` 监听，每个服务端请求先交给它们，再走 `-32601` 拒绝），`codex-sessions.provider.ts`（历史结果套一层 `foldCodexQuestions(messages)`），`AskUserQuestionPanel.tsx`（`isCodex` 包含 `codex-sync`：标签列表加 `annotations`、补充、Esc 跳过、去掉「每题都要答」、Submit 按同一份标签列表判断能否提交；保密输入框），`src/shared/types.ts`（`Question.secret`）。外部轮次、发送回执和追加指令结果详见 [WebSocket 协议](architecture/01-websocket-transport.md)。
 
-**同步官方时怎么办（v1.37.12）。** `useChatRealtimeHandlers.ts` 的 `permission_request` 分支里保留 `codexAsync`、`existing` 和 `!existing &&` 判断（重发的异步问题不能再响一次，后面的代码也要用这两个变量）；提示音用 upstream 的 `playSessionNotification({ event: 'attention', sessionId: soundSessionId })`。写锁冲突和插话失败时放回输入框，按第 31 条 v1.37.12 的规则：已绑定的会话和草稿归属都是这个会话才放。
+**同步官方时怎么办（v1.37.12）。** `useChatRealtimeHandlers.ts` 的 `permission_request` 分支里保留 `codexAsync`、`existing` 和 `!existing &&` 判断（重发的异步问题不能再响一次，后面的代码也要用这两个变量）；提示音用 upstream 的 `playSessionNotification({ event: 'attention', sessionId: soundSessionId })`。写锁冲突和插话失败时放回输入框，按第 31 条 v1.37.12 的规则：已绑定的会话和草稿归属都是这个会话才放。如果官方自己开始处理 `item/tool/requestUserInput`，去掉 `onRequest` 接入，把本 fork 的处理接到官方的入口上。
 
 ## 45. 服务器进程日志，以及带防杀和自动拉起的启动 bat
 
@@ -757,3 +762,13 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 **怎么看日志。** 有堆栈加 `exit code=1` → 自己崩溃。只有 launcher 那一行 → 进程结束时 Node 没来得及记，大多是：`-1` = 被 `Stop-Process` 杀；`1` = 被 `taskkill /F` 杀，或者服务器还没开始记日志时就启动出错了（控制台里看得到）；`134` = Node 致命错误（比如内存耗尽），它的报错只到控制台。开着防杀还被杀掉，说明凶手是用管理员权限运行的，或者是在保护加上之前那几秒下的手（对照 `kill protection on pid=…` 那一行）。退出行后面跟着 `replaced by a newer launcher` → 被新启动的 launcher 接管了。`start` 行之后什么都没有 → 机器死了、控制台窗口被关了，或者新的 launcher 在停服务器之前先关掉了这个双击打开的窗口。已在 Windows + Node 22.23.5 上验证。
 
 **同步官方时怎么办。** 保留 `server/index.ts` 里的 import 和调用；如果 upstream 挪了启动日志，就把调用放到 `startServer()` 开头。如果 upstream 自己做了崩溃日志，用他们的，撤掉这个模块，但保留 launcher 的退出码那一行。
+
+## 46. 问题面板里填的内容切会话、刷新后还在
+
+**涉及文件。** *本 fork 自有：* `src/modules/chat/utils/askQuestionDraft.ts`（localStorage 的读、存、清和 7 天过期），`src/modules/chat/hooks/useAskQuestionDraft.ts`（面板从草稿取初始状态，每次变化都保存），测试 `src/modules/chat/tests/askQuestionDraft.test.tsx`；`useAskQuestionNotes.ts`（第 40 条）多了 `initialNotes`、`notesByStep` 和 `restore`。*官方文件（只加了小接入）：* `src/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel.tsx`（四个 `useState` 的初始值从草稿取，在补充 hook 之后调用一次 `useSaveAskQuestionDraft`，提交和跳过时调用 `clearAskQuestionDraft`；服务端草稿的加载挪到补充 hook 之后，好把补充放回去），`src/modules/chat/hooks/useChatRealtimeHandlers.ts`（`permission_resolved` / `permission_cancelled` 分支里加一行 `clearAskQuestionDraft`），`vitest.setup.ts`（一个 `afterEach` 删掉草稿键，因为测试之间会复用请求 id）。
+
+**为什么改。** 问题面板里填的东西——选的选项、Other 文字、补充、停在第几题——以前只存在面板的 React 状态里。切到别的会话再切回来，或者刷新，面板重建，写了一大段的答案就没了。
+
+**和官方的差异。** 面板每次变化都把状态存进 localStorage 的 `cloudcli:ask-question-draft:<requestId>`，挂载时从这里恢复（刷新后请求 id 不变）。草稿在这些时候删掉：用户提交（Codex 异步提问要等 Codex 确认接收才删，因为可能发送失败）、跳过，或者任何标签页收到这个请求的 `permission_resolved` / `permission_cancelled`；残留的草稿（比如服务器重启后请求没了）7 天后过期，在面板第一次读草稿时检查。Codex 保密题的文字和补充不保存（第 44 条）。服务端也存着草稿时（Codex 异步答案发送失败，第 40 条），用浏览器里的，因为它更新。
+
+**同步官方时怎么办。** 两边都留。如果官方重做了面板的状态，把初始值重新接到 `useAskQuestionDraft`，保存调用放在 `useAskQuestionNotes` 之后。如果官方自己做了草稿保存，用官方的并撤掉这一条。

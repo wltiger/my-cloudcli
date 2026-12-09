@@ -55,6 +55,7 @@ type JsonRpcLine = {
 
 /** Handler for a notification the app-server sent us (never a reply). */
 type NotificationHandler = (method: string, params: unknown) => void;
+type RequestHandler = (method: string, params: unknown, respond: (result: unknown) => void) => boolean;
 
 
 /**
@@ -118,6 +119,12 @@ export async function withAppServer<T>(
     return () => exitListeners.delete(handler);
   };
 
+  const requestListeners = new Set<RequestHandler>();
+  const onRequest = (handler: RequestHandler): (() => void) => {
+    requestListeners.add(handler);
+    return () => requestListeners.delete(handler);
+  };
+
   const reader = readline.createInterface({ input: child.stdout });
   reader.on('line', (line) => {
     if (!line.trim()) {
@@ -136,6 +143,11 @@ export async function withAppServer<T>(
     // `turn/start` id when it turns around and asks *us* something).
     if (typeof message.method === 'string') {
       if (typeof message.id === 'number' || typeof message.id === 'string') {
+        const requestId = message.id;
+        const respond = (result: unknown) => child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, result })}\n`);
+        for (const handler of requestListeners) {
+          if (handler(message.method, message.params, respond)) return;
+        }
         // A server request (`item/tool/requestUserInput`,
         // `mcpServer/elicitation/request`, `item/tool/call`, …) that
         // `approvalPolicy: 'never'` does not suppress. Reject unhandled
@@ -235,7 +247,7 @@ export async function withAppServer<T>(
     });
     child.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n`);
 
-    return await run({ call, onNotification, onExit });
+    return await run({ call, onNotification, onExit, onRequest });
   } catch (error) {
     if (error instanceof AppError && exitReason) {
       throw new AppError(`${error.message}${stderr ? ` — ${stderr.trim().split('\n').slice(-1)[0]}` : ''}`, {

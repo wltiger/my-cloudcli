@@ -915,6 +915,8 @@ export type CodexAppServerConnection = {
   call: (method: string, params: unknown) => Promise<unknown>;
   onNotification: (handler: (method: string, params: unknown) => void) => () => void;
   onExit: (handler: (reason: string) => void) => () => void;
+  /** Claims server requests (`item/tool/requestUserInput`); a handler returns true when it will `respond`. */
+  onRequest?: (handler: (method: string, params: unknown, respond: (result: unknown) => void) => boolean) => () => void;
 };
 
 /** A Codex input was acknowledged, or the transport failed after sending and its delivery is unknown. */

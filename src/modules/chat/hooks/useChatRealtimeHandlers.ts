@@ -8,6 +8,7 @@ import { playSessionNotification } from '@/shared/spokenSessionNames';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
+import { clearAskQuestionDraft } from '@/modules/chat/utils/askQuestionDraft';
 import { collectRunningBackgroundTasks, listRunningBackgroundLaunches, readBackgroundTaskId, readBackgroundTaskStatus } from '@/modules/chat/utils/backgroundTasks';
 
 const isActionablePermissionRequest = (request: { toolName?: unknown } | null | undefined): boolean => {
@@ -490,6 +491,7 @@ export function useChatRealtimeHandlers({
         // clears the prompt in other tabs watching the same run.
         case 'permission_resolved':
         case 'permission_cancelled': {
+          if (msg.requestId) clearAskQuestionDraft(msg.requestId as string);
           if (msg.requestId && sid === activeViewSessionId) {
             const nextPendingPermissionRequests = pendingPermissionRequestsRef.current.filter(
               (request: PendingPermissionRequest) => request.requestId !== msg.requestId,

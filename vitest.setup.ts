@@ -6,6 +6,14 @@ import { afterEach } from 'vitest';
 // and effects live — for the rest of the file.
 afterEach(cleanup);
 
+// Fork: question panel drafts live in localStorage per request id, and tests
+// reuse ids, so one test's draft must not reach the next.
+afterEach(() => {
+  for (const key of Object.keys(window.localStorage)) {
+    if (key.startsWith('cloudcli:ask-question-draft:')) window.localStorage.removeItem(key);
+  }
+});
+
 // jsdom ships no `matchMedia`, and components that pick a layout from the
 // viewport call it during render. Report the desktop breakpoint, which is the
 // layout the sidebar row tests assert on.

@@ -119,7 +119,6 @@
   "agentPrompts": {
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
-    "confirmDiscard": "放弃未回答的问题",
     "sendingAnswers": "正在发送答案…",
     "alwaysAllow": "始终允许",
     "alwaysAllowCovers": "“始终允许”适用于"

@@ -5,6 +5,7 @@ import readline from 'node:readline';
 
 import { sessionsDb } from '@/modules/database/index.js';
 import { codexAppServer } from '@/modules/providers/list/codex/codex-app-server.client.js';
+import { foldCodexQuestions } from '@/modules/providers/list/codex/codex-question-history.js';
 import { setCodexThreadName } from '@/modules/providers/list/codex/codex-session-titles.js';
 import { summarizeCodexTokenUsage } from '@/modules/providers/services/provider-token-usage.service.js';
 import { parseFilesInputTag, toImageAttachments } from '@/shared/image-attachments.js';
@@ -1890,7 +1891,7 @@ async function getCodexSessionMessages(sessionId: string): Promise<CodexHistoryR
   }
 
   messages.sort((a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime());
-  return { messages, tokenUsage: tokenUsage ?? undefined };
+  return { messages: foldCodexQuestions(messages), tokenUsage: tokenUsage ?? undefined };
 }
 
 /**

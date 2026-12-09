@@ -36,7 +36,12 @@ for (const answerAfterTurn of [false, true]) {
       require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
         const { method, id, params } = JSON.parse(line);
         if (method === 'initialize') send({ id, result: {} });
-        if (method === 'thread/start') send({ id, result: { thread: { id: 'native' } } });
+        // Without the sync question feature, the wait rule goes in as developer instructions.
+        if (method === 'experimentalFeature/list') send({ id, result: { data: [] } });
+        if (method === 'thread/start') {
+          if (!params.developerInstructions?.includes('sleep') || params.config) process.exit(1);
+          send({ id, result: { thread: { id: 'native' } } });
+        }
         if (method === 'turn/start') {
           send({ id, result: { turn: { id: 'turn' } } });
           notify('turn/started', { turn: { id: 'turn' } });
@@ -47,6 +52,7 @@ for (const answerAfterTurn of [false, true]) {
           const json = params.input[0].text.split('\\n')[1];
           const parsed = JSON.parse(json);
           if (params.expectedTurnId !== 'turn' || parsed.length !== 4 || parsed[3].answer !== 'Free text'
+            || parsed[0].answer !== 'F\\nuser_note: keep it short' || parsed[1].answer !== '(skipped)'
             || parsed[0].questionItemId !== '["request_user_input_async","call_auq",0]') process.exit(1);
           send({ id, result: { turnId: 'turn' } });
           complete();
@@ -62,7 +68,8 @@ for (const answerAfterTurn of [false, true]) {
     const reply = (requestId: string) => codexRuntime.permissions.resolve(requestId, {
       allow: true,
       userId: null,
-      updatedInput: { answers: [['F'], ['G'], ['J'], ['Free text']] },
+      // The second question is left unanswered and goes back as skipped.
+      updatedInput: { answers: [['F'], [], ['J'], ['Free text']], annotations: { 'First question': { notes: 'keep it short' } } },
     });
 
     await codexRuntime.run('Ask me four questions', {
@@ -99,7 +106,10 @@ for (const answerAfterTurn of [false, true]) {
       finishFollowUp(false);
       await failed;
       assert.match(liveUpdates.at(-1)?.context.answerError, /Try submitting again/);
-      assert.deepEqual(liveUpdates.at(-1)?.context.answerDraft, ['F', 'G', 'J', 'Free text']);
+      // The server's draft keeps the notes too, so a reload after the failure restores them.
+      assert.deepEqual(liveUpdates.at(-1)?.context.answerDraft, [
+        { answer: 'F', notes: 'keep it short' }, { answer: '' }, { answer: 'J' }, { answer: 'Free text' },
+      ]);
       assert.equal(codexRuntime.permissions.listPending(sessionId).length, 1);
 
       const retry = reply(prompt.requestId);
@@ -111,5 +121,14 @@ for (const answerAfterTurn of [false, true]) {
     }
     assert.ok(liveUpdates.some((message) => message.kind === 'permission_resolved' && message.requestId === prompt.requestId));
     assert.deepEqual(codexRuntime.permissions.listPending(sessionId), []);
+
+    // The question card shows up with the question and gets the answers when they are sent.
+    const card = messages.find((message) => message.kind === 'tool_use' && message.toolName === 'AskUserQuestion');
+    assert.equal(card?.toolId, 'call_auq');
+    const result = liveUpdates.find((message) => message.kind === 'tool_result' && message.toolId === 'call_auq');
+    assert.deepEqual(result?.toolUseResult, {
+      answers: { 'First question': 'F', 'Third question': 'J', 'Write your answer': 'Free text' },
+      annotations: { 'First question': { notes: 'keep it short' } },
+    });
   });
 }

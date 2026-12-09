@@ -6,25 +6,52 @@ import { AppError, createNormalizedMessage, readObjectRecord } from '@/shared/ut
 import { withAppServer } from './codex-app-server.client.js';
 import { subscribeSharedCodexThread } from './codex-daemon.client.js';
 
-type AsyncQuestion = {
+type CodexQuestion = {
   question: string;
-  questionItemId: string;
-  options: { label: string }[];
+  /** Async: the reply's `questionItemId`. Sync: the answer map's key. */
+  id: string;
+  header?: string;
+  options: { label: string; description?: string }[];
+  custom?: false;
+  /** A password or key: masked in the panel and shown as `***` on the card. */
+  secret?: true;
 };
 
 type PendingQuestions = {
   sessionId: string;
   userId: ProviderRuntimeWriter['userId'];
   publish: (event: NormalizedMessage) => void;
-  questions: AsyncQuestion[];
-  followUp: (text: string) => Promise<CodexInputAdmission | false>;
+  questions: CodexQuestion[];
+  /** The tool call id, which is also the id of the question card. */
+  toolId: string;
+  /** Async questions are answered by a message; sync ones by replying to Codex's request. */
+  followUp?: (text: string) => Promise<CodexInputAdmission | false>;
+  respond?: (result: unknown) => void;
   answerState?: 'submitting' | 'uncertain';
   answerError?: string;
-  answerDraft?: string[];
+  answerDraft?: { answer: string; notes?: string }[];
+  /** The sleep Codex started after asking (not shown yet; kept for a future countdown). */
+  wait?: { startedAt: number; durationMs: number };
 };
 
 const pendingQuestions = new Map<string, PendingQuestions>();
 const activeReplies = new Map<string, (input: AnyRecord[], clientUserMessageId?: string, onUncertain?: () => void) => Promise<boolean>>();
+
+/** Codex's own spelling of notes added to a picked option (its TUI sends the same). */
+const NOTE_PREFIX = 'user_note: ';
+const SKIPPED_ANSWER = '(skipped)';
+const SYNC_QUESTION_FEATURE = 'features.default_mode_request_user_input';
+
+/**
+ * Fallback when the Codex CLI no longer has the sync question feature: the
+ * model is told to wait for answers to its async questions instead.
+ */
+const WAIT_FOR_ANSWERS_RULE = [
+  'Every question you ask the user is required, even one you would otherwise treat as optional.',
+  'After asking with `request_user_input_async`, keep doing work that does not depend on the answer, but never do dependent work on an assumption; elapsed time is not an answer.',
+  'When no independent work is left, call `sleep` with `duration_ms: 43200000` (the maximum); a reply ends the sleep early. If the sleep ends without a reply, sleep again. Do not end your turn while a question is unanswered.',
+  `An answer may end with a \`${NOTE_PREFIX}...\` line: context the user added to the picked option; follow it. An answer of \`${SKIPPED_ANSWER}\` means the user chose not to answer; decide that point yourself and say what you decided.`,
+].join('\n');
 
 function questionEvent(requestId: string, pending: PendingQuestions) {
   return createNormalizedMessage({
@@ -33,14 +60,27 @@ function questionEvent(requestId: string, pending: PendingQuestions) {
     sessionId: pending.sessionId,
     requestId,
     toolName: 'AskUserQuestion',
-    input: { questions: pending.questions.map(({ question, options }) => ({ question, options })) },
-    context: {
-      answerFormat: 'codex-async', answerState: pending.answerState, answerError: pending.answerError, answerDraft: pending.answerDraft,
+    input: { questions: pending.questions.map(({ question, header, options, custom, secret }) => ({ question, header, options, custom, secret })) },
+    context: pending.respond ? { answerFormat: 'codex-sync' } : {
+      answerFormat: 'codex-async', answerState: pending.answerState, answerError: pending.answerError, answerDraft: pending.answerDraft, wait: pending.wait,
     },
   });
 }
 
-function readQuestions(item: AnyRecord): AsyncQuestion[] {
+/** The question card in the chat, shown as soon as Codex asks. */
+function questionCard(pending: PendingQuestions) {
+  return createNormalizedMessage({
+    id: pending.toolId,
+    kind: 'tool_use',
+    provider: 'codex',
+    sessionId: pending.sessionId,
+    toolName: 'AskUserQuestion',
+    toolId: pending.toolId,
+    toolInput: { questions: pending.questions.map(({ question, header, options }) => ({ question, header, options, multiSelect: false })) },
+  });
+}
+
+function readQuestions(item: AnyRecord): CodexQuestion[] {
   if (item.type !== 'agentMessage' || item.delivery !== 'async' || !Array.isArray(item.questions) || typeof item.id !== 'string') {
     return [];
   }
@@ -51,12 +91,62 @@ function readQuestions(item: AnyRecord): AsyncQuestion[] {
     // Codex addresses each question by its tool-call id and position in the group.
     return [{
       question: question.title,
-      questionItemId: JSON.stringify(['request_user_input_async', item.id, index]),
+      id: JSON.stringify(['request_user_input_async', item.id, index]),
       options: Array.isArray(question.options)
         ? question.options.filter((label: unknown): label is string => typeof label === 'string').map((label: string) => ({ label }))
         : [],
     }];
   });
+}
+
+/** Reads `item/tool/requestUserInput` questions (Default mode with the sync question feature). */
+function readSyncQuestions(params: AnyRecord): CodexQuestion[] {
+  if (!Array.isArray(params.questions)) return [];
+  return params.questions.flatMap((value: unknown) => {
+    const question = readObjectRecord(value);
+    if (typeof question?.id !== 'string' || typeof question.question !== 'string') return [];
+    return [{
+      question: question.question,
+      id: question.id,
+      header: typeof question.header === 'string' ? question.header : undefined,
+      options: Array.isArray(question.options)
+        ? question.options.flatMap((option: unknown) => {
+          const record = readObjectRecord(option);
+          return typeof record?.label === 'string'
+            ? [{ label: record.label, description: typeof record.description === 'string' ? record.description : undefined }]
+            : [];
+        })
+        : [],
+      ...(question.isOther === false ? { custom: false as const } : {}),
+      ...(question.isSecret === true ? { secret: true as const } : {}),
+    }];
+  });
+}
+
+/** Whether this Codex CLI still offers sync questions in Default mode. */
+async function hasSyncQuestions(call: CodexAppServerConnection['call']): Promise<boolean> {
+  try {
+    const result = readObjectRecord(await call('experimentalFeature/list', { limit: 500 }));
+    const feature = Array.isArray(result?.data)
+      ? result.data.find((entry: AnyRecord) => entry?.name === SYNC_QUESTION_FEATURE.slice('features.'.length))
+      : undefined;
+    return Boolean(feature) && feature.stage !== 'removed';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One question's answer: the picked labels (and any typed answer) as the panel
+ * sent them, plus the notes the user added to it.
+ */
+function readAnswer(decision: ProviderPermissionDecision, question: string, index: number) {
+  const input = readObjectRecord(decision.updatedInput);
+  const labels = Array.isArray(input?.answers?.[index])
+    ? input.answers[index].filter((label: unknown): label is string => typeof label === 'string' && label.trim() !== '')
+    : [];
+  const notes = readObjectRecord(readObjectRecord(input?.annotations)?.[question])?.notes;
+  return { labels, notes: typeof notes === 'string' && notes.trim() ? notes.trim() : undefined };
 }
 
 function toRuntimeItem(item: AnyRecord): AnyRecord | null {
@@ -102,13 +192,18 @@ export const codexInteractive = {
     const publish = options.publishQuestion ?? ((event) => writer.send(event));
     const addedRequests: string[] = [];
     try {
-      const run = async ({ call, onNotification, onExit }: CodexAppServerConnection) => {
+      const run = async ({ call, onNotification, onExit, onRequest }: CodexAppServerConnection) => {
         const shared = options.shared;
+        // Sync questions make Codex wait for the answer like Claude does; without
+        // the feature, a prompt rule asks the model to wait instead.
         const params = {
           cwd: options.cwd,
           model: options.model,
           sandbox: options.sandbox,
           approvalPolicy: options.approvalPolicy,
+          ...(shared ? {} : await hasSyncQuestions(call)
+            ? { config: { [SYNC_QUESTION_FEATURE]: true } }
+            : { developerInstructions: WAIT_FOR_ANSWERS_RULE }),
         };
         const response = shared ? null : await (options.threadId
           ? call('thread/resume', { ...params, threadId: options.threadId, excludeTurns: true })
@@ -129,6 +224,9 @@ export const codexInteractive = {
         let contextUsage: AnyRecord | undefined;
         const commands = new Map<string, AnyRecord>();
         const steerReceipts = new Map<string, () => void>();
+        // Async questions asked since the last other work, and the sleep that waits for them.
+        let questionsBeforeSleep: string[] = [];
+        let waitingSleep: { id: unknown; requestIds: string[] } | undefined;
         const cancelQueuedTurn = async (submissionId: string) => {
           const removed = readObjectRecord(await call('thread/queue/delete', { threadId, queuedSubmissionId: submissionId }));
           if (removed?.deleted !== false) return;
@@ -164,6 +262,23 @@ export const codexInteractive = {
             } else {
               finish(new Error(reason));
             }
+          });
+          const removeRequest = onRequest?.((method, value, respond) => {
+            const request = readObjectRecord(value);
+            if (method !== 'item/tool/requestUserInput' || request?.threadId !== threadId || typeof request.itemId !== 'string') return false;
+            const questions = readSyncQuestions(request);
+            if (questions.length === 0) return false;
+            const requestId = randomUUID();
+            // A sync question lives within this run, so its updates go through the run's
+            // writer, which a reconnecting tab replays together with the question.
+            const pending: PendingQuestions = {
+              sessionId, userId: writer.userId, publish: (event) => writer.send(event), questions, toolId: request.itemId, respond,
+            };
+            addedRequests.push(requestId);
+            pendingQuestions.set(requestId, pending);
+            writer.send(questionCard(pending));
+            writer.send(questionEvent(requestId, pending));
+            return true;
           });
           const removeNotification = onNotification((method, value) => {
             const event = readObjectRecord(value);
@@ -214,13 +329,33 @@ export const codexInteractive = {
                 const questions = readQuestions(item);
                 if (questions.length > 0) {
                   const requestId = randomUUID();
-                  const pending = { sessionId, userId: writer.userId, publish, questions, followUp };
+                  const pending: PendingQuestions = { sessionId, userId: writer.userId, publish, questions, toolId: item.id, followUp };
                   addedRequests.push(requestId);
                   pendingQuestions.set(requestId, pending);
+                  questionsBeforeSleep.push(requestId);
+                  writer.send(questionCard(pending));
                   writer.send(questionEvent(requestId, pending));
                   return;
                 }
               }
+              if (item.type === 'sleep') {
+                // Only the sleep Codex starts right after asking is its wait for the answer.
+                if (method === 'item/started' && questionsBeforeSleep.length > 0 && typeof item.durationMs === 'number') {
+                  waitingSleep = { id: item.id, requestIds: questionsBeforeSleep };
+                  questionsBeforeSleep = [];
+                }
+                if (!waitingSleep || item.id !== waitingSleep.id) return;
+                for (const requestId of waitingSleep.requestIds) {
+                  const pending = pendingQuestions.get(requestId);
+                  if (!pending) continue;
+                  pending.wait = method === 'item/started' ? { startedAt: Date.now(), durationMs: item.durationMs } : undefined;
+                  pending.publish(questionEvent(requestId, pending));
+                }
+                if (method === 'item/completed') waitingSleep = undefined;
+                return;
+              }
+              // Other work between the question and a sleep means that sleep is not the wait.
+              if (method === 'item/started' && item.type !== 'agentMessage' && item.type !== 'reasoning') questionsBeforeSleep = [];
               const runtimeItem = toRuntimeItem(item);
               if (runtimeItem) {
                 if (runtimeItem.type === 'command_execution') {
@@ -243,6 +378,14 @@ export const codexInteractive = {
           function finish(error?: Error) {
             if (activeReplies.get(sessionId) === sendReply) activeReplies.delete(sessionId);
             removeExit();
+            removeRequest?.();
+            // A sync question ends with its turn; a late answer must not look accepted.
+            for (const requestId of addedRequests) {
+              const pending = pendingQuestions.get(requestId);
+              if (!pending?.respond) continue;
+              pendingQuestions.delete(requestId);
+              pending.publish(createNormalizedMessage({ kind: 'permission_cancelled', provider: 'codex', sessionId, requestId }));
+            }
             removeNotification();
             signal.removeEventListener('abort', abort);
             if (error) reject(error);
@@ -292,15 +435,15 @@ export const codexInteractive = {
       } else {
         await withAppServer(run, signal, true);
       }
-    } catch (error) {
-      if (signal.aborted) {
-        for (const requestId of addedRequests) {
-          if (pendingQuestions.delete(requestId)) {
-            publish(createNormalizedMessage({ kind: 'permission_cancelled', provider: 'codex', sessionId, requestId }));
-          }
+    } finally {
+      // An async question outlives its turn unless the run was stopped.
+      for (const requestId of addedRequests) {
+        const pending = pendingQuestions.get(requestId);
+        if (pending && (signal.aborted || pending.respond)) {
+          pendingQuestions.delete(requestId);
+          pending.publish(createNormalizedMessage({ kind: 'permission_cancelled', provider: 'codex', sessionId, requestId }));
         }
       }
-      throw error;
     }
   },
 
@@ -311,43 +454,68 @@ export const codexInteractive = {
   async resolve(requestId: string, decision: ProviderPermissionDecision) {
     const pending = pendingQuestions.get(requestId);
     if (!pending || pending.answerState === 'submitting' || pending.userId !== decision.userId) return;
-
-    const answers = readObjectRecord(decision.updatedInput)?.answers;
-    const replies = pending.questions.flatMap(({ question, questionItemId }, index) => {
-      const answer = Array.isArray(answers?.[index]) ? answers[index][0] : undefined;
-      return typeof answer === 'string' && answer.trim() ? [{ question, questionItemId, answer }] : [];
-    });
-
     if (decision.allow && pending.answerState === 'uncertain') return;
-    if (decision.allow && replies.length !== pending.questions.length) {
-      pending.answerError = 'Please answer each question before submitting.';
-      pending.publish(questionEvent(requestId, pending));
+
+    // A dismissed panel skips every question; a question left empty is skipped alone.
+    const answers = pending.questions.map(({ question }, index) => (decision.allow
+      ? readAnswer(decision, question, index)
+      : { labels: [] as string[], notes: undefined }));
+    const finish = (content: string) => {
+      pendingQuestions.delete(requestId);
+      pending.publish(createNormalizedMessage({
+        id: `${pending.toolId}_result`,
+        kind: 'tool_result',
+        provider: 'codex',
+        sessionId: pending.sessionId,
+        toolId: pending.toolId,
+        content,
+        isError: false,
+        // A secret answer never reaches the card; it shows as `***`.
+        toolUseResult: {
+          answers: Object.fromEntries(pending.questions.flatMap(({ question, secret }, index) => (
+            answers[index].labels.length ? [[question, secret ? '***' : answers[index].labels.join(', ')]] : []))),
+          annotations: Object.fromEntries(pending.questions.flatMap(({ question, secret }, index) => (
+            answers[index].notes && !secret ? [[question, { notes: answers[index].notes }]] : []))),
+        },
+      }));
+      pending.publish(createNormalizedMessage({ kind: 'permission_resolved', provider: 'codex', sessionId: pending.sessionId, requestId }));
+    };
+
+    if (pending.respond) {
+      // Codex's own TUI sends the picked labels, then the notes as one more entry.
+      const result = {
+        answers: Object.fromEntries(pending.questions.map(({ id }, index) => [id, {
+          answers: [...answers[index].labels, ...(answers[index].notes ? [`${NOTE_PREFIX}${answers[index].notes}`] : [])],
+        }])),
+      };
+      pending.respond(result);
+      finish(pending.questions.some(({ secret }) => secret) ? 'Answered' : JSON.stringify(result));
       return;
     }
 
+    const replies = pending.questions.map(({ question, id }, index) => {
+      const { labels, notes } = answers[index];
+      const answer = [labels.join(', '), notes ? `${NOTE_PREFIX}${notes}` : ''].filter(Boolean).join('\n');
+      return { question, questionItemId: id, answer: answer || SKIPPED_ANSWER };
+    });
     pending.answerState = 'submitting';
     pending.answerError = undefined;
-    if (decision.allow) {
-      pending.answerDraft = replies.map(({ answer }) => answer);
-      pending.publish(questionEvent(requestId, pending));
-    }
+    if (decision.allow) pending.answerDraft = answers.map(({ labels, notes }) => ({ answer: labels.join(', '), ...(notes ? { notes } : {}) }));
+    pending.publish(questionEvent(requestId, pending));
     try {
-      if (decision.allow && replies.length > 0) {
-        const text = `<send_user_message_question_reply>\n${JSON.stringify(replies)}\n</send_user_message_question_reply>`;
-        const send = activeReplies.get(pending.sessionId);
-        if (send) {
-          if (!await send([{ type: 'text', text }])) throw new Error('Codex has not started the current turn.');
-        }
-        else {
-          const admission = await pending.followUp(text);
-          if (admission === 'uncertain') {
-            throw new AppError('Codex may have received the answers. Check the conversation before sending them again.', { code: 'CODEX_RPC_UNCONFIRMED' });
-          }
-          if (!admission) throw new Error('Codex could not start a turn with these answers. Try submitting again.');
-        }
+      const text = `<send_user_message_question_reply>\n${JSON.stringify(replies)}\n</send_user_message_question_reply>`;
+      const send = activeReplies.get(pending.sessionId);
+      if (send) {
+        if (!await send([{ type: 'text', text }])) throw new Error('Codex has not started the current turn.');
       }
-      pendingQuestions.delete(requestId);
-      pending.publish(createNormalizedMessage({ kind: 'permission_resolved', provider: 'codex', sessionId: pending.sessionId, requestId }));
+      else {
+        const admission = await pending.followUp?.(text);
+        if (admission === 'uncertain') {
+          throw new AppError('Codex may have received the answers. Check the conversation before sending them again.', { code: 'CODEX_RPC_UNCONFIRMED' });
+        }
+        if (!admission) throw new Error('Codex could not start a turn with these answers. Try submitting again.');
+      }
+      finish(text);
     } catch (error) {
       if (!pendingQuestions.has(requestId)) return;
       pending.answerState = error instanceof AppError && error.code === 'CODEX_RPC_UNCONFIRMED' ? 'uncertain' : undefined;

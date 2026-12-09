@@ -5,6 +5,10 @@ import { NOTES_LABEL_PREFIX } from '@/modules/chat/utils/askQuestionNotes';
 
 type FocusSnapshot = { step: number; open: boolean; otherOn: boolean; fullscreen: boolean };
 
+function toMap(notes: Record<number, string> | undefined): Map<number, string> {
+  return new Map(Object.entries(notes ?? {}).filter(([, text]) => text.trim()).map(([step, text]) => [Number(step), text]));
+}
+
 /**
  * Per-question notes for chat's AskUserQuestionPanel, the panel that answers
  * an agent's questions. It lives in this fork-owned hook so the upstream panel
@@ -20,19 +24,22 @@ export function useAskQuestionNotes({
   currentStep,
   otherOn,
   isFullscreen,
+  initialNotes,
 }: {
   questions: Question[];
   currentStep: number;
   /** Whether the current question's "Other" field is open. */
   otherOn: boolean;
   isFullscreen: boolean;
+  /** Notes restored from a saved draft, by question index. */
+  initialNotes?: Record<number, string>;
 }) {
   // The notes written for each question (by index), kept as typed and
   // trimmed only when read, so whitespace mid-edit is not lost.
-  const [texts, setTexts] = useState<Map<number, string>>(() => new Map());
+  const [texts, setTexts] = useState<Map<number, string>>(() => toMap(initialNotes));
   // Which questions have the field open. Not derivable from `texts`: a field
   // opened but still empty must stay open when the user comes back to it.
-  const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set());
+  const [openSteps, setOpenSteps] = useState<Set<number>>(() => new Set(toMap(initialNotes).keys()));
 
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   // Which text field the user typed in last, so a fullscreen toggle with both
@@ -110,7 +117,15 @@ export function useAskQuestionNotes({
     return notes ? `${NOTES_LABEL_PREFIX}${notes}` : null;
   }, [texts]);
 
+  /** Replaces every question's notes, e.g. with a draft the server kept after a failed send. */
+  const restore = useCallback((notes: Record<number, string>) => {
+    setTexts(toMap(notes));
+    setOpenSteps(new Set(toMap(notes).keys()));
+  }, []);
+
   return {
+    notesByStep: texts,
+    restore,
     isOpen,
     text,
     hasText: text.trim().length > 0,

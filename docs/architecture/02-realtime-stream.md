@@ -378,7 +378,9 @@ callback emits `permission_request` with a `requestId` and blocks until the clie
 with `chat.permission-response`. When an answer arrives it emits `permission_resolved`
 with the same ID. A run ending or a request timing out emits `permission_cancelled`.
 
-Codex ordinary-mode questions use `permission_request` with `context.answerFormat: 'codex-async'`.
+Codex ordinary-mode questions from its sync tool use `context.answerFormat: 'codex-sync'`: Codex
+waits for the answer, the request ends with the turn, and the panel behaves as it does for Claude.
+Questions from its async tool use `permission_request` with `context.answerFormat: 'codex-async'`.
 Each question has a title and may supply preset choices. The panel can stay open while the
 turn runs or be answered after it ends. CloudCLI closes it after Codex acknowledges the
 answer. While it waits, a repeat request with the same ID can carry `answerState`,

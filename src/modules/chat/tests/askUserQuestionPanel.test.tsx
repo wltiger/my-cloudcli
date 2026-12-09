@@ -76,28 +76,51 @@ test('Codex async panel renders four questions, six choices and a text-only answ
   request.context = { answerFormat: 'codex-async' };
   const { container } = render(<AskUserQuestionPanel request={request} onDecision={onDecision} />);
   for (const label of ['A', 'B', 'C', 'D', 'E', 'F']) assert.ok(screen.getByText(label));
-  assert.ok((screen.getByRole('button', { name: /Next/ }) as HTMLButtonElement).disabled);
-  for (const label of ['F', 'Vue', 'Zustand']) {
-    fireEvent.click(screen.getByText(label));
+  // Like Claude, a question may be left unanswered; it goes to Codex as skipped.
+  assert.equal((screen.getByRole('button', { name: /Next/ }) as HTMLButtonElement).disabled, false);
+  for (const label of ['F', null, 'Zustand']) {
+    if (label) fireEvent.click(screen.getByText(label));
     fireEvent.click(screen.getByRole('button', { name: /Next/ }));
   }
   assert.ok(screen.getByText('Text only'));
   assert.equal(screen.queryByText('Other...'), null);
-  assert.ok((screen.getByRole('button', { name: /Submit/ }) as HTMLButtonElement).disabled);
   fireEvent.change(otherField(container), { target: { value: 'Free text' } });
   fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
-  assert.deepEqual(onDecision.mock.calls, [['req-1', { allow: true, updatedInput: { answers: [['F'], ['Vue'], ['Zustand'], ['Free text']] } }]]);
+  assert.deepEqual(onDecision.mock.calls, [['req-1', { allow: true, updatedInput: { answers: [['F'], [], ['Zustand'], ['Free text']] } }]]);
+});
+
+test('Codex Esc skips the questions at once, as Claude does', () => {
+  const request = makeRequest([questionA]);
+  request.context = { answerFormat: 'codex-async' };
+  const onDecision = vi.fn();
+  const { container } = render(<AskUserQuestionPanel request={request} onDecision={onDecision} />);
+  fireEvent.keyDown(container.querySelector('[tabindex="-1"]')!, { key: 'Escape' });
+  assert.deepEqual(onDecision.mock.calls, [['req-1', { allow: false }]]);
+});
+
+test('a Codex sync question shows its header and descriptions and sends notes as annotations', () => {
+  const request = makeRequest([{ question: 'Pick a color', header: 'Color', options: [{ label: 'Red', description: 'A warm color' }, { label: 'Blue', description: 'A cool color' }] }]);
+  request.context = { answerFormat: 'codex-sync' };
+  const onDecision = vi.fn();
+  const { container } = render(<AskUserQuestionPanel request={request} onDecision={onDecision} />);
+  assert.ok(screen.getByText('A warm color'));
+  fireEvent.click(screen.getByText('Red'));
+  fireEvent.keyDown(container.querySelector('[tabindex="-1"]')!, { key: 'n' });
+  fireEvent.change(screen.getByLabelText(/Add notes/), { target: { value: 'darker' } });
+  fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+  assert.deepEqual(onDecision.mock.calls, [['req-1', {
+    allow: true,
+    updatedInput: { answers: [['Red']], annotations: { 'Pick a color': { notes: 'darker' } } },
+  }]]);
 });
 
 test('Codex restores a submitted answer after reload when delivery failed', () => {
   const request = makeRequest([{ question: 'Text only', options: [] }]);
-  request.context = { answerFormat: 'codex-async', answerError: 'Try submitting again', answerDraft: ['Saved answer'] };
+  request.context = { answerFormat: 'codex-async', answerError: 'Try submitting again', answerDraft: [{ answer: 'Saved answer' }] };
   const onDecision = vi.fn();
   const { container } = render(<AskUserQuestionPanel request={request} onDecision={onDecision} />);
   assert.equal(otherField(container).value, 'Saved answer');
   assert.ok(screen.getByRole('alert'));
-  fireEvent.keyDown(container.querySelector('[tabindex="-1"]')!, { key: 'Escape' });
-  assert.equal(onDecision.mock.calls.length, 0);
   fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
   assert.deepEqual(onDecision.mock.calls, [['req-1', { allow: true, updatedInput: { answers: [['Saved answer']] } }]]);
 });

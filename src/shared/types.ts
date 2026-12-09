@@ -536,6 +536,8 @@ export type Question = {
   options: QuestionOption[];
   multiSelect?: boolean;
   custom?: boolean;
+  /** Fork: a Codex question whose typed answer is masked and never saved in a draft. */
+  secret?: boolean;
 };
 
 /** Options for a programmatic session navigation, currently only whether the route change should replace the current history entry instead of pushing a new one. */
