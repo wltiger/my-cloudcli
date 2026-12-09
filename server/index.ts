@@ -56,6 +56,7 @@ import { worktreesRoutes } from './modules/worktrees/index.js';
 import browserUseMcpRoutes from './modules/browser-use/browser-use-mcp.routes.js';
 import { browserUseService } from './modules/browser-use/browser-use.service.js';
 import { initializeDatabase, sessionsDb } from './modules/database/index.js';
+import { startProcessLog } from './modules/process-log/index.js';
 import { configureWebPush } from './modules/notifications/index.js';
 
 const __dirname = getModuleDirectory(import.meta.url);
@@ -396,6 +397,7 @@ async function startServer() {
         // time T?" question is answerable from the console alone: a gap between
         // two of these is a death (crash, force-kill, machine reboot).
         console.log(`${terminalTextStyles.info('[INFO]')} CloudCLI server starting: pid=${process.pid} port=${SERVER_PORT} at ${new Date().toISOString()}`);
+        startProcessLog({ port: SERVER_PORT, appRoot: APP_ROOT });
 
         // Initialize authentication database
         await initializeDatabase();

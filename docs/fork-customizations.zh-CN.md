@@ -743,3 +743,15 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 **涉及文件。** 原生 App Server 连接和提问处理位于 [Codex 供应商模块](../server/modules/providers/list/codex/)。外部轮次、发送回执和追加指令结果详见 [WebSocket 协议](architecture/01-websocket-transport.md)。
 
 **同步官方时怎么办（v1.37.12）。** `useChatRealtimeHandlers.ts` 的 `permission_request` 分支里保留 `codexAsync`、`existing` 和 `!existing &&` 判断（重发的异步问题不能再响一次，后面的代码也要用这两个变量）；提示音用 upstream 的 `playSessionNotification({ event: 'attention', sessionId: soundSessionId })`。写锁冲突和插话失败时放回输入框，按第 31 条 v1.37.12 的规则：已绑定的会话和草稿归属都是这个会话才放。
+
+## 45. 服务器进程日志和两个启动 bat
+
+**文件。** *fork 自有：* `server/modules/process-log/`（`process-log.service.ts`、barrel `index.ts`、测试 `tests/process-log.service.test.ts`）、`start-cloudcli.bat`、`start-cloudcli-build.bat`。*upstream 自有（小的附加改动）：* `server/index.ts`——一行 import，加上 `startServer()` 里紧跟控制台日志 `CloudCLI server starting: pid=… port=…` 的一次 `startProcessLog(...)` 调用。这行控制台日志和同一个函数里的 `CloudCLI server shutting down (SIGTERM/SIGINT)` 也是 fork 加的（2026-09-23），归到这一条。
+
+**为什么。** 服务器跑在 `start-cloudcli.bat` 打开的控制台窗口里，输出只写到这个窗口。进程一死窗口就关，原因也跟着没了。2026-12-09 它在 10:18:26 死掉：Windows 事件日志、agent 会话记录和 PowerShell 日志里都没有外部杀进程的痕迹，但也没法证明是崩溃。
+
+**和 upstream 的区别。** 启动时服务器往 `<数据库文件所在目录>/logs/cloudcli.log` 追加 `start port=… head=…`（默认数据库 → `~/.cloudcli/logs/`；用 `.local/test-auth.db` 的 dev server → `.local/logs/`）。`head=` 是启动时仓库的 HEAD，不一定是实际在跑的代码：`start-cloudcli.bat` 跑的是上次编译出来的 `dist-server/`。`uncaughtExceptionMonitor` 监听器记下没接住的异常或没处理的 rejection 的堆栈，`exit` 监听器记下退出码。两者都只旁听：Node 照旧崩溃、照旧退出；格式化全部放在 `try` 里（那里一抛错，Node 的退出码就会从 1 变成 7）。`start-cloudcli.bat` 改成 `call cloudcli`（不加 `call`，`.cmd` shim 结束后不会回到 bat），退出后往 `%USERPROFILE%\.cloudcli\logs\cloudcli.log` 追加 `launcher: cloudcli exited code=N`；只有用默认数据库时，这才是服务器自己的那个日志。`start-cloudcli-build.bat` 先跑 `npm run build:server`、再跑 `npm run build:client`（旧实例照常服务），成功后调用 `start-cloudcli.bat`。先编服务器，是因为它先编到 `dist-server.next`，编译通过才换上去，最常见的失败（类型错误）什么都不会碰；网页编译失败则可能让运行中的实例拿到一半新一半旧的 `dist/`。任何一步失败都停下，窗口不关，不重启。
+
+**怎么看日志。** 有堆栈加 `exit code=1` → 自己崩溃。只有 launcher 那一行 → 进程结束时 Node 没来得及记：`-1` = 被 `Stop-Process` 杀（再运行一次 `start-cloudcli.bat` 就是这样），`1` = 被 `taskkill /F` 杀，`134` = Node 致命错误（比如内存耗尽），它的报错只到控制台。`start` 行之后什么都没有 → 机器死了，或者控制台窗口被关了。已在 Windows + Node 22.23.5 上验证。2026-12-09 这个日志两次只记到 `code=-1`、没有堆栈；凶手是另一个程序（Chatbox）里的 agent，它的清理步骤执行了 `Get-Process -Name node | Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-20) } | Stop-Process -Force`。
+
+**同步官方时怎么办。** 保留 `server/index.ts` 里的 import 和调用；如果 upstream 挪了启动日志，就把调用放到 `startServer()` 开头。如果 upstream 自己做了崩溃日志，用他们的，撤掉这个模块，但保留 launcher 的退出码那一行。

@@ -11,4 +11,12 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-%START_CMD%
+rem cloudcli is a .cmd shim: without "call" this bat never gets control back
+call %START_CMD%
+set "EXIT_CODE=%errorlevel%"
+rem 3. append how it ended to the server's log (the server writes start / crash stack / exit there itself)
+rem    -1 = Stop-Process (e.g. this bat run again), 1 = taskkill /F or crash, 134 = node fatal error (out of memory)
+set "LOG_DIR=%USERPROFILE%\.cloudcli\logs"
+if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
+for /f %%t in ('powershell -NoProfile -Command "(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')"') do set "NOW=%%t"
+>>"%LOG_DIR%\cloudcli.log" echo %NOW% launcher: cloudcli exited code=%EXIT_CODE%
