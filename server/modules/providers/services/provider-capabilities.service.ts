@@ -82,7 +82,8 @@ type ProviderCapabilities = {
  * - the Claude and OpenCode SDK integrations surface interactive permission
  *   requests (and the agent's questions); Cursor and Codex run without them.
  * - Cursor has no token usage endpoint support (its store.db has no usage rows).
- * - Claude supports Compact; see ADR 0004 for why Codex does not. OpenCode's
+ * - Claude and Codex support Compact (Codex over app-server; ADR 0004 is
+ *   superseded). OpenCode's
  *   Compact, Fork and Edit were retired at the v1.37.7 sync (upstream's SDK
  *   runtime replaced the runtime they were built on) until its v2 rework.
  *   Cursor is unsupported — not investigated.
@@ -158,7 +159,8 @@ const PROVIDER_CAPABILITIES: Record<LLMProvider, ProviderCapabilities> = {
     supportsTokenUsage: true,
     supportsEffort: true,
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-    supportsCompact: false,
+    // Over app-server's `thread/compact/start` (codex-compaction.ts).
+    supportsCompact: true,
     supportsFork: false,
     supportsClear: false,
     rewindRestoresFiles: false,

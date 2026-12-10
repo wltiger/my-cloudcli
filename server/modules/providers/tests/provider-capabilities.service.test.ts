@@ -10,16 +10,16 @@ import { providerCapabilitiesService } from '@/modules/providers/services/provid
 import type { LLMProvider, ProviderModelsDefinition } from '@/shared/types.js';
 
 // Seam: this is what the completion menu and the token-usage panel button
-// actually gate on. Claude must offer Compact; Codex must withhold it per
-// ADR 0004 (docs/adr/0004-no-codex-compact-via-sdk.md).
+// actually gate on. Claude and Codex offer Compact; Codex runs it over
+// app-server, which supersedes ADR 0004 (docs/adr/0004-no-codex-compact-via-sdk.md).
 test('Claude reports Compact support', () => {
   const capabilities = providerCapabilitiesService.getProviderCapabilities('claude');
   assert.equal(capabilities.supportsCompact, true);
 });
 
-test('Codex withholds Compact support (ADR 0004)', () => {
+test('Codex reports Compact support', () => {
   const capabilities = providerCapabilitiesService.getProviderCapabilities('codex');
-  assert.equal(capabilities.supportsCompact, false);
+  assert.equal(capabilities.supportsCompact, true);
 });
 
 // Retired at the v1.37.7 sync along with OpenCode's old runtime, until its v2.

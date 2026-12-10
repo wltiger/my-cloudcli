@@ -4,6 +4,13 @@ import type { AnyRecord, CodexAppServerConnection, CodexInputAdmission, Normaliz
 import { AppError, createNormalizedMessage, readObjectRecord } from '@/shared/utils.js';
 
 import { withAppServer } from './codex-app-server.client.js';
+import {
+  buildCompactFocusMessage,
+  CODEX_COMPACT_SHARED_THREAD,
+  COMPACTION_CANCELLED,
+  createCodexCompactionRows,
+} from './codex-compaction.js';
+import type { CodexCompactCommand } from './codex-compaction.js';
 import { subscribeSharedCodexThread } from './codex-daemon.client.js';
 
 type CodexQuestion = {
@@ -36,6 +43,8 @@ type PendingQuestions = {
 
 const pendingQuestions = new Map<string, PendingQuestions>();
 const activeReplies = new Map<string, (input: AnyRecord[], clientUserMessageId?: string, onUncertain?: () => void) => Promise<boolean>>();
+/** Sessions running a `/compact`: a message sent meanwhile waits in the queue. */
+const compactingSessions = new Set<string>();
 
 /** Codex's own spelling of notes added to a picked option (its TUI sends the same). */
 const NOTE_PREFIX = 'user_note: ';
@@ -187,10 +196,15 @@ export const codexInteractive = {
     publishQuestion?: PendingQuestions['publish'];
     onEvent: (event: AnyRecord) => void;
     shared?: CodexAppServerConnection;
+    /** A `/compact`: the run compacts the thread instead of sending `input`. */
+    compact?: CodexCompactCommand | null;
   }): Promise<void> {
-    const { sessionId, signal, writer, followUp, onEvent } = options;
+    const { sessionId, signal, writer, followUp, onEvent, compact } = options;
+    // A compaction would interrupt the turn the Codex TUI may be running.
+    if (compact && options.shared) throw new AppError(CODEX_COMPACT_SHARED_THREAD, { code: 'CODEX_COMPACT_REFUSED', statusCode: 409 });
     const publish = options.publishQuestion ?? ((event) => writer.send(event));
     const addedRequests: string[] = [];
+    if (compact) compactingSessions.add(sessionId);
     try {
       const run = async ({ call, onNotification, onExit, onRequest }: CodexAppServerConnection) => {
         const shared = options.shared;
@@ -222,6 +236,9 @@ export const codexInteractive = {
         };
         const clientUserMessageId = shared ? randomUUID() : undefined;
         let contextUsage: AnyRecord | undefined;
+        const compactions = createCodexCompactionRows({ sessionId, threadId, send: (message) => writer.send(message) });
+        // A `/compact` run's turns: the one carrying the focus, if any, then the compaction's own.
+        let compactTurn: 'focus' | 'compaction' | undefined = compact ? (compact.focus ? 'focus' : 'compaction') : undefined;
         const commands = new Map<string, AnyRecord>();
         const steerReceipts = new Map<string, () => void>();
         // Async questions asked since the last other work, and the sleep that waits for them.
@@ -251,6 +268,7 @@ export const codexInteractive = {
         };
 
         await new Promise<void>((resolve, reject) => {
+          let settled = false;
           const removeExit = onExit((reason) => {
             if (!signal.aborted) for (const notify of steerReceipts.values()) notify();
             if (shared && inputAccepted) {
@@ -308,6 +326,7 @@ export const codexInteractive = {
                     total_tokens: snapshot.last.totalTokens,
                   },
                 };
+                compactions.updateUsage(contextUsage);
               }
             } else if (method === 'turn/plan/updated') {
               onEvent({ type: 'item.updated', item: { id: `plan-${event.turnId}`, type: 'todo_list', items: event.plan?.map((step: AnyRecord) => ({ text: step.step, completed: step.status === 'completed' })) } });
@@ -356,6 +375,13 @@ export const codexInteractive = {
               }
               // Other work between the question and a sleep means that sleep is not the wait.
               if (method === 'item/started' && item.type !== 'agentMessage' && item.type !== 'reasoning') questionsBeforeSleep = [];
+              if (item.type === 'contextCompaction') {
+                if (method === 'item/started') compactions.itemStarted(item.id, event.startedAtMs, compactTurn === 'compaction');
+                else compactions.itemCompleted(event.completedAtMs);
+                return;
+              }
+              // The reply to the focus message is hidden with it; the compaction row shows the focus.
+              if (compactTurn === 'focus' && item.type === 'agentMessage') return;
               const runtimeItem = toRuntimeItem(item);
               if (runtimeItem) {
                 if (runtimeItem.type === 'command_execution') {
@@ -366,16 +392,52 @@ export const codexInteractive = {
               }
             } else if (method === 'turn/completed') {
               const error = event.turn?.error;
+              const status = event.turn?.status;
+              const failure = (error || status === 'failed') ? String(error?.message || 'The Codex turn failed.') : undefined;
+              if (compactTurn === 'focus' && status === 'completed' && !failure) {
+                // Codex has the focus now; the compaction comes next.
+                onEvent({ type: 'turn.completed', contextUsage });
+                startCompaction();
+                return;
+              }
+              // Rows still open end with the turn: done when it completed, else cancelled or failed.
+              compactions.endAll(failure ?? (status === 'completed' ? undefined : COMPACTION_CANCELLED));
+              if (compact && failure) {
+                failCompact(failure);
+                return;
+              }
               onEvent(error ? { type: 'turn.failed', error } : { type: 'turn.completed', contextUsage });
               finish();
             }
           });
+          // Never while a turn runs: Codex would interrupt it. The turn this
+          // starts is followed as the run's own, Stop included.
+          const startCompaction = () => {
+            compactTurn = 'compaction';
+            call('thread/compact/start', { threadId }).then(acceptInput, (error: Error) => {
+              if (!inputAccepted && error instanceof AppError && error.code === 'CODEX_RPC_UNCONFIRMED') {
+                onEvent({ type: 'input.uncertain' });
+              }
+              failCompact(error.message);
+            });
+          };
+          // The compaction row says why; the `error` event tells the runtime it
+          // is on screen, so the run ends as failed without a second message.
+          const failCompact = (reason: string) => {
+            if (settled) return;
+            onEvent({ type: 'error', message: reason });
+            finish(new Error(reason));
+          };
           const abort = () => {
             if (shared && turnId) void call('turn/interrupt', { threadId, turnId }).catch(() => {});
             else if (queuedSubmissionId) void cancelQueuedTurn(queuedSubmissionId).catch(() => {});
             finish(new Error('Codex turn aborted.'));
           };
           function finish(error?: Error) {
+            if (settled) return;
+            settled = true;
+            // A compaction still running when the run ends was stopped or failed with it.
+            if (error) compactions.endAll(signal.aborted ? COMPACTION_CANCELLED : error.message);
             if (activeReplies.get(sessionId) === sendReply) activeReplies.delete(sessionId);
             removeExit();
             removeRequest?.();
@@ -397,9 +459,17 @@ export const codexInteractive = {
             abort();
             return;
           }
+          if (compact) {
+            compactions.startManual(compact.focus);
+            if (compactTurn === 'compaction') {
+              startCompaction();
+              return;
+            }
+          }
+          const input = compact?.focus ? [{ type: 'text', text: buildCompactFocusMessage(compact.focus) }] : options.input;
           const start = shared
-            ? call('thread/queue/add', { threadId, input: options.input, clientUserMessageId })
-            : call('turn/start', { threadId, input: options.input, effort: options.effort });
+            ? call('thread/queue/add', { threadId, input, clientUserMessageId })
+            : call('turn/start', { threadId, input, effort: options.effort });
           void start.then((result) => {
             const response = readObjectRecord(result);
             acceptInput();
@@ -419,6 +489,8 @@ export const codexInteractive = {
             }
             if (shared && error instanceof AppError && readObjectRecord(error.details)?.rpcCode === -32601) {
               finish(new AppError('The running Codex daemon does not support its native queue.', { code: 'CODEX_NATIVE_QUEUE_UNAVAILABLE' }));
+            } else if (compact) {
+              failCompact(error.message);
             } else {
               finish(error);
             }
@@ -436,6 +508,7 @@ export const codexInteractive = {
         await withAppServer(run, signal, true);
       }
     } finally {
+      if (compact) compactingSessions.delete(sessionId);
       // An async question outlives its turn unless the run was stopped.
       for (const requestId of addedRequests) {
         const pending = pendingQuestions.get(requestId);
@@ -448,6 +521,8 @@ export const codexInteractive = {
   },
 
   async steer(sessionId: string, input: AnyRecord[], clientUserMessageId: string, onUncertain?: () => void): Promise<boolean> {
+    // Neither the hidden focus turn nor a compaction may take the user's message.
+    if (compactingSessions.has(sessionId)) return false;
     return await activeReplies.get(sessionId)?.(input, clientUserMessageId, onUncertain) ?? false;
   },
 

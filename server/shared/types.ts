@@ -564,6 +564,8 @@ export type CompactionInfo = {
   postTokens?: number;
   durationMs?: number;
   error?: string | null;
+  /** What `/compact <focus>` asked the summary to keep. */
+  focus?: string;
 };
 
 export type NormalizedMessage = {

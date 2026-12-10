@@ -33,6 +33,7 @@ import type { SideQuestionOutcome, SideQuestionRequest, SideQuestionSink } from 
 
 import { codexAppServer } from './codex-app-server.client.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
+import { CODEX_COMPACT_NO_THREAD, isCodexSteerRefusal, readCodexCompactCommand } from './codex-compaction.js';
 import { findSharedCodexThread, listActiveCodexThreads, subscribeSharedCodexThread } from './codex-daemon.client.js';
 import { codexInteractive } from './codex-interactive.provider.js';
 
@@ -429,8 +430,11 @@ async function queryCodex(
       }
     };
 
+    // Every `/compact` runs over app-server, a queued one too (codex-compaction.ts).
+    const compact = readCodexCompactCommand(command);
+    if (compact && !providerSessionId) throw new AppError(CODEX_COMPACT_NO_THREAD, { code: 'CODEX_COMPACT_REFUSED', statusCode: 409 });
     const hasQuestionReply = typeof onCodexQuestionReply === 'function';
-    const browserChat = hasQuestionReply && codexInteractiveBrowser !== false;
+    const browserChat = (hasQuestionReply && codexInteractiveBrowser !== false) || Boolean(compact);
     const getSharedThread = () => useSharedCodex && providerSessionId ? findSharedCodexThread(providerSessionId) : null;
     let shared = await getSharedThread();
     if (sessionId && (browserChat || shared)) {
@@ -453,6 +457,7 @@ async function queryCodex(
             publishQuestion: onCodexQuestionEvent,
             onEvent: handleEvent,
             shared: shared?.connection,
+            compact,
           });
           break;
         } catch (error) {
@@ -584,7 +589,7 @@ async function steerCodex(sessionId: string, command: string, options: AnyRecord
   try {
     if (await codexInteractive.steer(sessionId, input, options.messageId, options.onUncertain)) return true;
   } catch (error) {
-    if (error instanceof AppError && /expected active turn|no active turn|not steerable/i.test(error.message)) return false;
+    if (isCodexSteerRefusal(error)) return false;
     throw error;
   }
 
@@ -625,7 +630,7 @@ async function steerCodex(sessionId: string, command: string, options: AnyRecord
     return true;
   } catch (error) {
     if (!(error instanceof AppError && error.code === 'CODEX_RPC_UNCONFIRMED')) finish();
-    if (error instanceof AppError && /expected active turn|no active turn|not steerable/i.test(error.message)) return false;
+    if (isCodexSteerRefusal(error)) return false;
     throw error;
   }
 }

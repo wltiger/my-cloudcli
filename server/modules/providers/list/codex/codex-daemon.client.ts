@@ -80,7 +80,7 @@ async function connect(): Promise<CodexAppServerConnection | null> {
     clearTimeout(pending.timeout);
     if (message.error) {
       pending.reject(new AppError(String(message.error.message), {
-        code: 'CODEX_APP_SERVER_ERROR', statusCode: 502, details: { rpcCode: message.error.code },
+        code: 'CODEX_APP_SERVER_ERROR', statusCode: 502, details: { rpcCode: message.error.code, rpcData: message.error.data },
       }));
     } else {
       pending.resolve(message.result);

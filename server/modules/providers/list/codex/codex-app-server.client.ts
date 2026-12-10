@@ -40,7 +40,7 @@ const SIDE_QUESTION_TURN_TIMEOUT_MS = 5 * 60_000;
 
 type JsonRpcResponse = {
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
   disconnected?: boolean;
 };
 
@@ -50,7 +50,7 @@ type JsonRpcLine = {
   method?: string;
   params?: unknown;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
 };
 
 /** Handler for a notification the app-server sent us (never a reply). */
@@ -220,7 +220,7 @@ export async function withAppServer<T>(
           reject(new AppError(response.error.message || `Codex app-server rejected "${method}".`, {
             code: response.disconnected ? 'CODEX_RPC_UNCONFIRMED' : 'CODEX_APP_SERVER_ERROR',
             statusCode: 502,
-            details: { method, rpcCode: response.error.code },
+            details: { method, rpcCode: response.error.code, rpcData: response.error.data },
           }));
           return;
         }
