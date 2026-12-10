@@ -2,6 +2,16 @@ import type { SlashCommand } from '@/shared/types';
 
 export const COMPACT_COMMAND_NAME = '/compact';
 
+/**
+ * Whether a message is a `/compact`, with or without a focus after it — what
+ * the Claude and Codex runtimes take as one. Used by the composer, which sends
+ * it without an optimistic bubble (its compaction row is the record) and
+ * refuses it in a chat that has no session yet.
+ */
+export function isCompactCommandText(text: string): boolean {
+  return /^\/compact(?:\s|$)/.test(text.trim());
+}
+
 type CompactCommandOptions = {
   /** The active provider's Compact capability, as reported by the backend. */
   supported: boolean;

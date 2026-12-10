@@ -33,7 +33,8 @@
     "auto": "Compacted automatically",
     "tokens": "{{pre}} → {{post}} tokens",
     "description": "Replace earlier messages with a summary to free up context in this session.",
-    "button": "Compact"
+    "button": "Compact",
+    "noSession": "Compact needs an existing chat; this one has not started yet."
   },
   "fork": {
     "dialogTitle": "Name this fork",

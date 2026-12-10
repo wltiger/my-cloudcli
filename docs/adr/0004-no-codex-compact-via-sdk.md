@@ -1,5 +1,5 @@
 ---
-Status: in force. Its decision about Codex stands; the OpenCode side channel it mentions was retired at the v1.37.7 sync.
+Status: superseded by ADR-0016 (2026-12-10) — browser chats already run over app-server, the revisit condition this record named, and Codex Compact now uses `thread/compact/start` there. The OpenCode side channel it mentions was retired at the v1.37.7 sync.
 ---
 
 # No Codex compact - the SDK does not expose it and app-server is not worth adopting for one feature

@@ -33,7 +33,8 @@
     "auto": "已自动压缩",
     "tokens": "{{pre}} → {{post}} Token",
     "description": "把之前的对话换成一段摘要，为当前会话腾出上下文空间。",
-    "button": "压缩"
+    "button": "压缩",
+    "noSession": "需要先开始对话才能压缩，当前对话尚未开始。"
   },
   "fork": {
     "dialogTitle": "给派生的会话起个名字",

@@ -39,7 +39,7 @@ _Avoid_: Friendly name — reserve that term for the hardcoded catalog's own `la
 One of the views the selected Project is worked on through — Chat, Shell, Files, Git, plus Browser and Tasks when available and one per enabled plugin. Scope differs per tab and is easy to get wrong: only Chat and Shell follow the selected session; Files and Git are project-scoped and don't change when the session does.
 _Avoid_: Session tab — most tabs ignore the session entirely. Also distinct from the sidebar's Projects/Conversations tabs and the Settings dialog's tabs; when one of those is meant, name it explicitly
 **Compact** (session):
-Replacing the earlier part of a session's conversation with a model-written summary, so the session continues under the same session id with far fewer context tokens. Provider-native and one-way with respect to Edit: the summarized messages stay in the on-disk transcript, but they stop being addressable, so an Anchor from before a Compact no longer resolves.
+Replacing the earlier part of a session's conversation with a model-written summary, so the session continues under the same session id, usually with far fewer context tokens (a Codex compaction of a short thread can report more). Provider-native; the summarized messages stay in the on-disk transcript. For Claude it is one-way with respect to Edit: those messages stop being addressable, so an Anchor from before a Compact no longer resolves. Codex keeps them addressable: Edit and Fork still cut at a turn from before a Compact (ADR 0016).
 _Avoid_: Summarize, condense — summarizing is the mechanism, not the operation. Also distinct from Clear, which starts a different session rather than shrinking this one.
 
 **Clear** (session):

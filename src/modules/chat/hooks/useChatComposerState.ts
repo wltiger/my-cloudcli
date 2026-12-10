@@ -32,6 +32,7 @@ import {
   writeDraftText,
 } from '@/shared/chatDrafts';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
+import { isCompactCommandText } from '@/modules/chat/utils/compactCommand';
 import { useFileMentions } from '@/modules/chat/hooks/useFileMentions';
 import { useInputHistory } from '@/modules/chat/hooks/useInputHistory';
 import { useSlashCommands } from '@/modules/chat/hooks/useSlashCommands';
@@ -730,7 +731,8 @@ export function useChatComposerState({
     setInput,
     textareaRef,
     onExecuteCommand: executeCommand,
-    currentProviderSupportsCompact,
+    // A chat with no session has nothing to compact (fork entry 22).
+    currentProviderSupportsCompact: currentProviderSupportsCompact && Boolean(sessionKey),
   });
 
   const {
@@ -1341,6 +1343,13 @@ export function useChatComposerState({
           askSideQuestionAndClear(sessionKey, btwMatch[1] ?? '');
           return;
         }
+        // Fork entry 22: nor is `/compact` sent from a chat with no session —
+        // there is nothing to compact, and the send below would create a
+        // session just to run it. Refused like `/btw`, the text kept.
+        if (currentProviderSupportsCompact && !sessionKey && isCompactCommandText(currentInput)) {
+          addMessage({ type: 'error', content: t('compact.noSession'), timestamp: Date.now() });
+          return;
+        }
       }
 
       // A turn is already in flight: stash this message instead of sending it.
@@ -1564,7 +1573,10 @@ export function useChatComposerState({
         ...(editingAnchorId ? { replacesAnchorId: editingAnchorId } : {}),
       };
 
-      addMessage(userMessage);
+      // Fork entry 22: a `/compact` gets no bubble; its compaction row is the record.
+      if (!(currentProviderSupportsCompact && isCompactCommandText(messageContent))) {
+        addMessage(userMessage);
+      }
       // Mark this request as processing in the per-session activity map (the
       // single source of truth the indicator derives from). The id is always
       // concrete at this point — no pending placeholder exists anymore.
@@ -1645,6 +1657,7 @@ export function useChatComposerState({
       askSideQuestionAndClear,
       attachedFiles,
       buildSendOptions,
+      currentProviderSupportsCompact,
       currentSessionId,
       editingAnchorId,
       executeCommand,
@@ -1667,6 +1680,7 @@ export function useChatComposerState({
       steerIntoRunningTurn,
       supportsSteering,
       refuseUnresolvedRouteSession,
+      t,
     ],
   );
 

@@ -750,7 +750,8 @@ function ChatInterface({
         activeProviderModel={currentProviderModel}
         savesPickOnSession={savesPickOnSession}
         onSelectProviderModel={selectProviderModel}
-        onCompact={currentProviderSupportsCompact ? triggerCompact : undefined}
+        // A chat with no session has nothing to compact (fork entry 22).
+        onCompact={currentProviderSupportsCompact && (selectedSession?.id || currentSessionId) ? triggerCompact : undefined}
       />
 
       <SessionForkDialog {...forkRenameDialogProps} />
