@@ -55,8 +55,8 @@ type UseChatComposerStateArgs = {
    */
   currentProviderModel: string;
   currentProviderEffort: string;
-  /** Whether the active provider can run Compact; gates the `/compact` completion entry. */
-  currentProviderSupportsCompact?: boolean;
+  /** Whether the active provider can run Compact; gates the `/compact` completion entry. `null` while not known (capabilities not loaded). */
+  currentProviderSupportsCompact?: boolean | null;
   /** Retired in v1.37.9: upstream commands include /clear directly. Retained as optional for compatibility. */
   currentProviderSupportsClear?: boolean;
   isLoading: boolean;
@@ -732,7 +732,7 @@ export function useChatComposerState({
     textareaRef,
     onExecuteCommand: executeCommand,
     // A chat with no session has nothing to compact (fork entry 22).
-    currentProviderSupportsCompact: currentProviderSupportsCompact && Boolean(sessionKey),
+    currentProviderSupportsCompact: currentProviderSupportsCompact === true && Boolean(sessionKey),
   });
 
   const {
@@ -1345,8 +1345,10 @@ export function useChatComposerState({
         }
         // Fork entry 22: nor is `/compact` sent from a chat with no session —
         // there is nothing to compact, and the send below would create a
-        // session just to run it. Refused like `/btw`, the text kept.
-        if (currentProviderSupportsCompact && !sessionKey && isCompactCommandText(currentInput)) {
+        // session just to run it. Refused like `/btw`, the text kept. Also
+        // while the capability is not known (`null`): only a provider known
+        // not to compact gets it sent, as the ordinary text it is there.
+        if (currentProviderSupportsCompact !== false && !sessionKey && isCompactCommandText(currentInput)) {
           addMessage({ type: 'error', content: t('compact.noSession'), timestamp: Date.now() });
           return;
         }
@@ -1574,7 +1576,7 @@ export function useChatComposerState({
       };
 
       // Fork entry 22: a `/compact` gets no bubble; its compaction row is the record.
-      if (!(currentProviderSupportsCompact && isCompactCommandText(messageContent))) {
+      if (!(currentProviderSupportsCompact === true && isCompactCommandText(messageContent))) {
         addMessage(userMessage);
       }
       // Mark this request as processing in the per-session activity map (the

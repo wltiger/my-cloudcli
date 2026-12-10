@@ -76,7 +76,8 @@ type Props = { session: ProjectSession | null; isLoading: boolean };
 
 const render = (
   provider: LLMProvider,
-  { session = SESSION, isLoading = false, supportsCompact = true }: Partial<Props> & { supportsCompact?: boolean } = {},
+  // `null`: the capabilities request has not answered (or failed), so it is not known yet.
+  { session = SESSION, isLoading = false, supportsCompact = true }: Partial<Props> & { supportsCompact?: boolean | null } = {},
 ) => {
   const sent: Array<Record<string, unknown>> = [];
   const added: ChatMessage[] = [];
@@ -195,6 +196,38 @@ describe.each(['claude', 'codex'] as const)('%s: a typed /compact in a chat with
     assert.equal(sessionCreations().length, 1);
     assert.deepEqual(frames('chat.send').map((frame) => [frame.sessionId, frame.content]), [['session-created', 'hello']]);
   });
+
+  test('is refused the same way while the provider\'s capabilities have not loaded', async () => {
+    // Unknown is not "unsupported": this may well be a provider that compacts,
+    // and sending would create an empty session the server then refuses.
+    const { view, frames, bubbles, errors } = render(provider, { session: null, supportsCompact: null });
+
+    await submit(view, '/compact keep the API schema');
+
+    assert.equal(sessionCreations().length, 0, 'no session is created to run it');
+    assert.equal(frames('chat.send').length, 0);
+    assert.equal(bubbles().length, 0);
+    assert.equal(errors().length, 1);
+    assert.equal(errors()[0]?.content, 'Compact needs an existing chat; this one has not started yet.');
+    assert.equal(view.result.current.input, '/compact keep the API schema', 'the text stays in the composer');
+  });
+});
+
+test('while the capabilities have not loaded, the menu offers no /compact even in a session', async () => {
+  const { view } = render('codex', { supportsCompact: null });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+  assert.equal(view.result.current.slashCommandsCount, 0);
+});
+
+test('a provider known not to compact sends a first /compact as an ordinary message', async () => {
+  const { view, frames, errors } = render('cursor', { session: null, supportsCompact: false });
+
+  await submit(view, '/compact');
+
+  assert.equal(sessionCreations().length, 1);
+  assert.deepEqual(frames('chat.send').map((frame) => [frame.sessionId, frame.content]), [['session-created', '/compact']]);
+  assert.equal(errors().length, 0);
 });
 
 describe.each(['claude', 'codex'] as const)('%s: a /compact sent in a session', (provider) => {

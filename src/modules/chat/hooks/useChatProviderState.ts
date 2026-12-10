@@ -353,13 +353,17 @@ export function useChatProviderState({
 
   /**
    * Whether Compact is offered for a provider. Deliberately conservative: with
-   * no per-provider fallback guess, this reads false for every provider until
-   * `providerCapabilities` has actually loaded, so the entry stays hidden
-   * rather than briefly appearing for a provider that cannot run it.
+   * no per-provider fallback guess, this reads `null` (not known) for every
+   * provider until `providerCapabilities` has actually loaded — or for good,
+   * when that request failed — so the entry stays hidden rather than briefly
+   * appearing for a provider that cannot run it. Unknown is kept apart from a
+   * known `false` because the composer still refuses a `/compact` it cannot
+   * place (fork entry 22).
    */
-  const getSupportsCompactForProvider = useCallback((targetProvider: LLMProvider): boolean => (
-    providerCapabilities?.[targetProvider]?.supportsCompact === true
-  ), [providerCapabilities]);
+  const getSupportsCompactForProvider = useCallback((targetProvider: LLMProvider): boolean | null => {
+    const capabilities = providerCapabilities?.[targetProvider];
+    return capabilities ? capabilities.supportsCompact === true : null;
+  }, [providerCapabilities]);
 
   /** Same no-fallback rule as Compact above: hidden until the backend confirms it. */
   const getSupportsForkForProvider = useCallback((targetProvider: LLMProvider): boolean => (

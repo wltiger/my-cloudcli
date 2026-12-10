@@ -15,7 +15,7 @@ import type { Project, ProjectSession } from '@/shared/types';
 
 const harness = vi.hoisted(() => ({
   provider: 'codex',
-  supportsCompact: true,
+  supportsCompact: true as boolean | null,
   currentSessionId: null as string | null,
   triggerCompact: () => {},
   onCompact: undefined as (() => void) | undefined,
@@ -110,6 +110,13 @@ describe.each(['claude', 'codex'])('%s: the Compact button in the token usage pa
 
   test('is not offered when the provider cannot compact', () => {
     harness.supportsCompact = false;
+    renderChat({ id: 'session-a', provider: provider as ProjectSession['provider'] });
+
+    assert.equal(harness.onCompact, undefined);
+  });
+
+  test('is not offered while the capabilities have not loaded', () => {
+    harness.supportsCompact = null;
     renderChat({ id: 'session-a', provider: provider as ProjectSession['provider'] });
 
     assert.equal(harness.onCompact, undefined);
