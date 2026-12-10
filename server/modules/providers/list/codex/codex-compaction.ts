@@ -38,6 +38,12 @@ export function buildCompactFocusMessage(focus: string): string {
   return COMPACT_FOCUS_TEMPLATE.replace('{focus}', () => `<compact_focus>${focus}</compact_focus>`);
 }
 
+/** The focus inside a message's `<compact_focus>` pair, or null when it has none. Used by the Codex history reader. */
+export function readCompactFocus(message: string): string | null {
+  const match = /<compact_focus>([\s\S]*?)<\/compact_focus>/.exec(message);
+  return match ? match[1].trim() : null;
+}
+
 /** Tokens the way Claude's compaction rows write them: 725k rather than 724,871. */
 const formatTokenCount = (tokens: number): string => {
   if (tokens >= 1_000_000) {

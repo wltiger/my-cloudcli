@@ -42,6 +42,7 @@ import {
 } from '@/modules/providers/services/provider-token-usage.service.js';
 
 import { buildClaudeAnchorIndex } from './claude-anchors.js';
+import { foldClaudeCompactCommands } from './claude-compact-focus.js';
 import { filterClaudeAbandonedBranchRows } from './claude-rewind.js';
 
 const PROVIDER = 'claude';
@@ -1921,7 +1922,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
 
     // Everything the transcript draws, and nothing else — so a page of N rows
     // is N rows the user sees, and `total` counts the same thing.
-    const transcript = prepareTranscriptMessages(normalized);
+    const transcript = prepareTranscriptMessages(foldClaudeCompactCommands(normalized));
     const total = transcript.length;
     const normalizedOffset = Math.max(0, offset);
     const normalizedLimit = limit === null ? null : Math.max(0, limit);

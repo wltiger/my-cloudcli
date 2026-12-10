@@ -26,6 +26,7 @@ import {
   normalizeImageDescriptors
 } from '@/shared/image-attachments.js';
 import { createBackgroundWorkSnapshot } from '@/modules/providers/list/claude/claude-background-work.js';
+import { applyClaudeCompactFocus, readClaudeCompactFocus } from '@/modules/providers/list/claude/claude-compact-focus.js';
 import {
   applyClaudeSystemPromptSource,
   assertClaudeAgentReadable,
@@ -1250,6 +1251,8 @@ async function queryClaudeSDK(
   // decides which run receives the turn's events, and the summary labels its
   // notifications.
   let sessionSummary = options.sessionSummary;
+  // The focus of a `/compact <focus>` turn, for its boundary row; rebound the same way.
+  let compactFocus = readClaudeCompactFocus(command);
   // Callers pass the stable app session id; the SDK only understands the
   // provider-native id recorded on the session row.
   const providerSessionId = context.resolveProviderSessionId(sessionId);
@@ -1840,6 +1843,7 @@ async function queryClaudeSDK(
         // for it, not to the finished one whose process this is.
         ws = writer as ClaudeRuntimeWriter;
         sessionSummary = nextSessionSummary ?? sessionSummary;
+        compactFocus = readClaudeCompactFocus(followUpMessages[0]?.message?.content);
         turnCompleteSent = false;
         assistantBudgetSent = false;
         // The per-turn hold signals start over for the pushed turn. The task
@@ -2036,7 +2040,7 @@ async function queryClaudeSDK(
       const sid = capturedSessionId || sessionId || null;
 
       // Use adapter to normalize SDK events into NormalizedMessage[]
-      const normalized = context.normalizeMessage(transformedMessage, sid);
+      const normalized = applyClaudeCompactFocus(context.normalizeMessage(transformedMessage, sid), compactFocus);
       for (const msg of normalized) {
         // Preserve parentToolUseId from SDK wrapper for subagent tool grouping
         if (transformedMessage.parentToolUseId && !msg.parentToolUseId) {
