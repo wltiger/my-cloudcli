@@ -462,3 +462,102 @@ test('a steer Codex refuses as not steerable is reported as refused, so it waits
   assert.equal(await steered, false);
   assert.ok(methods(fake.requests()).includes('turn/steer'));
 });
+
+const steerContext: ProviderRuntimeContext = {
+  resolveProviderSessionId: () => THREAD,
+  resolveResumeModel: async () => undefined,
+  getProviderModels: async () => ({ OPTIONS: [], DEFAULT: '' }),
+  normalizeMessage: () => [],
+  isProviderInstalled: async () => true,
+};
+
+for (const text of ['/compact', `/compact ${FOCUS}`]) {
+  test(`a steered ${JSON.stringify(text)} is refused instead of joining the running turn as text`, { timeout: 10000 }, async (t) => {
+    const fake = useFakeAppServer(t, `
+      if (method === 'turn/start') {
+        reply({ turn: { id: 'turn-1' } });
+        notify('turn/started', { turn: { id: 'turn-1', status: 'inProgress', error: null } });
+        setTimeout(() => notify('turn/completed', { turn: { id: 'turn-1', status: 'completed', error: null } }), 300);
+      }
+      if (method === 'turn/steer') send({ id, result: { turnId: params.expectedTurnId } });`);
+    const sessionId = `steer-compact-${text.length}`;
+    let steered: Promise<boolean> | undefined;
+
+    await send('Keep going', sessionId, {
+      onMessage: (message) => {
+        if (message.text === 'Running…') steered = codexRuntime.steer(sessionId, text, { messageId: randomUUID() }, steerContext);
+      },
+    });
+
+    assert.equal(await steered, false);
+    assert.ok(!methods(fake.requests()).includes('turn/steer'));
+  });
+}
+
+test('a steered /compact is refused on a thread the Codex TUI is running', async (t) => {
+  const calls: string[] = [];
+  sharedThread = {
+    connection: {
+      call: async (method) => {
+        calls.push(method);
+        return method === 'thread/turns/list' ? { data: [{ id: 'tui-turn', status: 'inProgress' }] } : {};
+      },
+      onNotification: () => () => {},
+      onExit: () => () => {},
+    },
+    active: true,
+  };
+  t.after(() => { sharedThread = null; });
+
+  assert.equal(await codexRuntime.steer('steer-compact-tui', `/compact ${FOCUS}`, { messageId: randomUUID() }, steerContext), false);
+  assert.ok(!calls.includes('turn/steer'));
+});
+
+for (const read of ['resolves', 'fails'] as const) {
+  test(`a /compact result row waits for the recorded usage it started from (the read ${read})`, { timeout: 10000 }, async (t) => {
+    useFakeAppServer(t, `
+      if (method === 'thread/compact/start') {
+        reply({});
+        compactTurn(25618);
+      }`);
+    // A large rollout: its read ends well after the compaction does.
+    t.mock.method(providerTokenUsageService, 'getCodexThreadUsage', () => new Promise((resolve, reject) => setTimeout(() => {
+      if (read === 'fails') reject(new Error('the rollout could not be read'));
+      else resolve({ used: 22_823, total: 258_400, inputTokens: 22_823, outputTokens: 0, breakdown: { input: 22_823, output: 0 } });
+    }, 500)));
+
+    const timeline = await send('/compact', `compact-slow-read-${read}`);
+
+    const rows = compactionRows(timeline);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[1].id, rows[0].id);
+    // The same words the history gives the row, so a reload does not change it.
+    assert.equal(rows[1].content, read === 'resolves'
+      ? 'Compacted · manual · 23k → 26k tokens · 2s'
+      : 'Compacted · manual · → 26k tokens · 2s');
+    assert.ok(timeline.indexOf(rows[1]) < timeline.findIndex((message) => message.kind === 'complete'));
+  });
+}
+
+test('a plan in the focus turn shows as it does in history; only the plain reply is hidden', { timeout: 10000 }, async (t) => {
+  useFakeAppServer(t, `
+    if (method === 'turn/start') {
+      reply({ turn: { id: 'focus-turn' } });
+      notify('turn/started', { turn: { id: 'focus-turn', status: 'inProgress', error: null } });
+      notify('item/completed', { turnId: 'focus-turn', item: { type: 'agentMessage', id: 'plan-1', text: '<proposed_plan>\\n1. Keep the schema\\n</proposed_plan>' } });
+      notify('item/completed', { turnId: 'focus-turn', item: { type: 'agentMessage', id: 'ok-1', text: 'OK' } });
+      notify('thread/tokenUsage/updated', { turnId: 'focus-turn', tokenUsage: usage(30000) });
+      notify('turn/completed', { turn: { id: 'focus-turn', status: 'completed', error: null } });
+    }
+    if (method === 'thread/compact/start') {
+      reply({});
+      compactTurn(12000);
+    }`);
+  useRecordedUsage(t, 22_823);
+
+  const timeline = await send(`/compact ${FOCUS}`, 'compact-focus-plan');
+
+  const replies = timeline.filter((message) => message.normalized?.itemType === 'agent_message').map((message) => message.normalized.itemId);
+  assert.deepEqual(replies, ['plan-1']);
+  assert.equal(compactionRows(timeline).at(-1)?.compact.phase, 'done');
+});

@@ -583,6 +583,8 @@ async function queryCodex(
 }
 
 async function steerCodex(sessionId: string, command: string, options: AnyRecord, context: ProviderRuntimeContext) {
+  // A `/compact` is never text for a running turn: refused, it waits in the queue as its own run.
+  if (readCodexCompactCommand(command)) return false;
   const prompt = appendFilesInputTag(command, options.files);
   const images = normalizeImageDescriptors(options.images);
   const input = interactiveInput(images.length > 0 ? buildCodexInputItems(prompt.trim() ? prompt : CODEX_IMAGE_ONLY_PROMPT, images, options.cwd) : prompt);

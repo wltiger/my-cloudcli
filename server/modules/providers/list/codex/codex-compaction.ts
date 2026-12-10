@@ -133,12 +133,17 @@ export function createCodexCompactionRows({ sessionId, threadId, send }: {
   let usage: ReturnType<typeof summarizeCodexTokenUsage> = null;
   let recordedTokens: number | undefined;
   let recordedRead: Promise<void> | undefined;
+  let recordedKnown = false;
+  // A done row still waiting for that read.
+  let waiting: Promise<void> | undefined;
 
   // Before a compaction this run has seen no usage of, the session's last
   // recorded usage is what the context held.
   const readRecordedTokens = () => {
-    recordedRead ??= providerTokenUsageService.getCodexThreadUsage(threadId, sessionId)
-      .then((recorded) => { recordedTokens = recorded?.used; }, () => {});
+    recordedRead ??= providerTokenUsageService.getCodexThreadUsage(threadId, sessionId).then(
+      (recorded) => { recordedTokens = recorded?.used; recordedKnown = true; },
+      () => { recordedKnown = true; },
+    );
   };
   const show = (row: CompactionRow, compact: CompactionInfo) => {
     const info: CompactionInfo = { ...compact, trigger: row.trigger, ...(row.focus ? { focus: row.focus } : {}) };
@@ -146,18 +151,32 @@ export function createCodexCompactionRows({ sessionId, threadId, send }: {
       id: row.id, sessionId, provider: 'codex', kind: 'text', role: 'assistant', content: describeCompaction(info), compact: info,
     }));
   };
-  const finish = (row: CompactionRow, compact: CompactionInfo) => {
+  const close = (row: CompactionRow) => {
     open.delete(row.id);
     if (current === row) current = undefined;
     if (manual === row) manual = undefined;
-    show(row, compact);
   };
-  const done = (row: CompactionRow, completedAtMs?: number): CompactionInfo => ({
-    phase: 'done',
-    preTokens: row.preTokens ?? recordedTokens,
-    postTokens: row.postTokens,
-    durationMs: row.startedAtMs !== undefined && completedAtMs !== undefined ? completedAtMs - row.startedAtMs : undefined,
-  });
+  // A done row that has no start number of its own waits for the recorded
+  // one, so it reads the same as the history will give it after a reload.
+  const showDone = (row: CompactionRow, completedAtMs?: number, after?: () => void) => {
+    const emit = () => {
+      show(row, {
+        phase: 'done',
+        preTokens: row.preTokens ?? recordedTokens,
+        postTokens: row.postTokens,
+        durationMs: row.startedAtMs !== undefined && completedAtMs !== undefined ? completedAtMs - row.startedAtMs : undefined,
+      });
+      after?.();
+    };
+    if (row.preTokens !== undefined || !recordedRead || recordedKnown) {
+      emit();
+      return;
+    }
+    const pending: Promise<void> = recordedRead.then(emit).then(() => {
+      if (waiting === pending) waiting = undefined;
+    });
+    waiting = pending;
+  };
 
   return {
     /** The `/compact` row, shown before Codex is asked for anything. */
@@ -190,18 +209,26 @@ export function createCodexCompactionRows({ sessionId, threadId, send }: {
     itemCompleted(completedAtMs: unknown) {
       const row = current;
       if (!row) return;
-      finish(row, done(row, typeof completedAtMs === 'number' ? completedAtMs : undefined));
+      close(row);
       // The token usage display moves as soon as the compaction ends, not at the turn's end.
-      if (row.postTokens !== undefined && usage) {
-        send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget: usage, sessionId, provider: 'codex' }));
-      }
+      const tokenBudget = row.postTokens !== undefined ? usage : null;
+      showDone(row, typeof completedAtMs === 'number' ? completedAtMs : undefined, () => {
+        if (tokenBudget) send(createNormalizedMessage({ kind: 'status', text: 'token_budget', tokenBudget, sessionId, provider: 'codex' }));
+      });
     },
 
     /** Ends every row still open: done without an `error`, else cancelled or failed with it. */
     endAll(error?: string) {
       for (const row of [...open.values()]) {
-        finish(row, error === undefined ? done(row) : { phase: 'failed', error });
+        close(row);
+        if (error === undefined) showDone(row);
+        else show(row, { phase: 'failed', error });
       }
+    },
+
+    /** Settles once every done row is shown; undefined when none is waiting. */
+    idle(): Promise<void> | undefined {
+      return waiting;
     },
   };
 }

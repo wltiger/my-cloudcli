@@ -12,6 +12,7 @@ import {
 } from './codex-compaction.js';
 import type { CodexCompactCommand } from './codex-compaction.js';
 import { subscribeSharedCodexThread } from './codex-daemon.client.js';
+import { readCodexProposedPlan } from './codex-sessions.provider.js';
 
 type CodexQuestion = {
   question: string;
@@ -381,7 +382,8 @@ export const codexInteractive = {
                 return;
               }
               // The reply to the focus message is hidden with it; the compaction row shows the focus.
-              if (compactTurn === 'focus' && item.type === 'agentMessage') return;
+              // A plan is not a reply: history shows it as a plan card, so it shows here too.
+              if (compactTurn === 'focus' && item.type === 'agentMessage' && !readCodexProposedPlan(String(item.text ?? ''))) return;
               const runtimeItem = toRuntimeItem(item);
               if (runtimeItem) {
                 if (runtimeItem.type === 'command_execution') {
@@ -402,12 +404,19 @@ export const codexInteractive = {
               }
               // Rows still open end with the turn: done when it completed, else cancelled or failed.
               compactions.endAll(failure ?? (status === 'completed' ? undefined : COMPACTION_CANCELLED));
-              if (compact && failure) {
-                failCompact(failure);
-                return;
-              }
-              onEvent(error ? { type: 'turn.failed', error } : { type: 'turn.completed', contextUsage });
-              finish();
+              const endTurn = () => {
+                if (settled) return;
+                if (compact && failure) {
+                  failCompact(failure);
+                  return;
+                }
+                onEvent(error ? { type: 'turn.failed', error } : { type: 'turn.completed', contextUsage });
+                finish();
+              };
+              // A compaction's result row may still wait for the usage it started from; the run ends after it.
+              const waiting = compactions.idle();
+              if (waiting) void waiting.then(endTurn);
+              else endTurn();
             }
           });
           // Never while a turn runs: Codex would interrupt it. The turn this
