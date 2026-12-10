@@ -251,6 +251,31 @@ test('a tagged message whose turn is not followed by a compaction stays as it is
   assert.ok(history.some((message) => message.summary === 'Turn interrupted'));
 });
 
+test('a focus turn that did not complete gives its message and focus to no compaction after it', { concurrency: false }, async () => {
+  const tagged = buildCompactFocusMessage(FOCUS);
+  const endings: Record<string, (builder: ReturnType<typeof rollout>) => unknown> = {
+    // Stop during the focus turn of `/compact X`.
+    interrupted: (builder) => builder.row('event_msg', { type: 'turn_aborted', turn_id: 't2', reason: 'interrupted' }),
+    failed: (builder) => builder.row('event_msg', { type: 'error', message: 'stream disconnected' }).done(),
+    'never ended': () => {},
+  };
+  for (const [ending, end] of Object.entries(endings)) {
+    const builder = rollout()
+      .turn('t1').user('First prompt').reply('First answer').tokens(20_000).done()
+      .turn('t2').user(tagged).reply('OK');
+    end(builder);
+    // Then a plain `/compact`, right after.
+    builder.turn('t3').compaction('c-plain', 9_000, 2_000).done();
+    const history = await readHistory(builder.text());
+
+    assert.deepEqual(userTexts(history), ['First prompt', tagged], ending);
+    assert.deepEqual(replyTexts(history), ['First answer', 'OK'], ending);
+    const [row] = compactionRows(history);
+    assert.equal(row.compact?.focus, undefined, ending);
+    assert.equal(row.content, 'Compacted · manual · 20k → 9k tokens · 2s', ending);
+  }
+});
+
 test('the old context_compacted event still reads as its status note', { concurrency: false }, async () => {
   const history = await readHistory(rollout()
     .turn('t1').user('First prompt').reply('First answer').done()

@@ -15,10 +15,12 @@ import { readObjectRecord } from '@/shared/utils.js';
  *   writes once it has the summary; after: the `token_count` between that row
  *   and the completion. Duration: the completion's outer `started_at_ms` /
  *   `completed_at_ms`.
- * - A user message with a `<compact_focus>` pair whose turn is followed directly
- *   by a compaction-only turn is the message `/compact <focus>` sent. It and the
- *   reply text of its turn are hidden, and its focus goes on the row; the rest
- *   of that turn (commands, question cards) stays.
+ * - A user message with a `<compact_focus>` pair whose turn completed and is
+ *   followed directly by a compaction-only turn is the message `/compact <focus>`
+ *   sent. It and the reply text of its turn are hidden, and its focus goes on
+ *   the row; the rest of that turn (commands, question cards) stays. A focus
+ *   turn that was stopped or failed never led to its compaction, so a
+ *   `/compact` sent after it does not take its focus.
  *
  * Used by the Codex sessions reader: `observe` sees each rollout row after the
  * turn tracker has, `finish` takes the rows read.
@@ -29,6 +31,8 @@ export function createCodexCompactionHistory(messages: AnyRecord[]) {
   const turnOrder: string[] = [];
   const seenTurns = new Set<string>();
   const compactions: AnyRecord[] = [];
+  const completedTurns = new Set<string>();
+  const stoppedTurns = new Set<string>();
   let turn = '';
   let lastTokens: number | undefined;
   /** Tokens around the compaction whose `compacted` row was read last. */
@@ -56,6 +60,14 @@ export function createCodexCompactionHistory(messages: AnyRecord[]) {
         return;
       }
       if (entryType !== 'event_msg') return;
+      if (payload.type === 'task_complete') {
+        completedTurns.add(turn);
+        return;
+      }
+      if (payload.type === 'turn_aborted' || payload.type === 'error') {
+        stoppedTurns.add(turn);
+        return;
+      }
       if (payload.type === 'token_count') {
         const used = summarizeCodexTokenUsage(payload.info)?.used;
         if (used !== undefined) {
@@ -107,7 +119,9 @@ export function createCodexCompactionHistory(messages: AnyRecord[]) {
         let focus: string | null = null;
         if (manual) {
           const focusTurn = turnOrder[turnOrder.indexOf(rowTurn) - 1];
-          const message = usersOf.get(focusTurn)?.find((user) => readCompactFocus(String(user.message?.content ?? '')) !== null);
+          const message = completedTurns.has(focusTurn) && !stoppedTurns.has(focusTurn)
+            ? usersOf.get(focusTurn)?.find((user) => readCompactFocus(String(user.message?.content ?? '')) !== null)
+            : undefined;
           if (message) {
             focus = readCompactFocus(String(message.message.content));
             hidden.add(message);
