@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 
 import { createCodexProcessEnv, resolveCodexCli } from '@/modules/providers/list/codex/codex-cli.js';
+import { CodexProviderModels } from '@/modules/providers/list/codex/codex-models.provider.js';
 import type { ProviderModelOption, ProviderModelsDefinition } from '@/shared/types.js';
 import { readObjectRecord, readOptionalString } from '@/shared/utils.js';
 
@@ -201,3 +202,27 @@ export function createCodexModelCatalogResolver({
 
 /** Used by the Codex models adapter: the picker catalog, from the CLI or the shipped fallback. */
 export const resolveCodexModelCatalog = createCodexModelCatalogResolver();
+
+/**
+ * Used by CodexProvider to keep the fork's live picker catalog outside the
+ * upstream adapter. Bedrock catalogs and their listing metadata pass through.
+ * For other configurations, the upstream catalog is the live resolver's fallback.
+ */
+export class CodexLiveProviderModels extends CodexProviderModels {
+  constructor(
+    dependencies?: ConstructorParameters<typeof CodexProviderModels>[0],
+    private readonly resolveCatalog: typeof resolveCodexModelCatalog = resolveCodexModelCatalog,
+  ) {
+    super(dependencies);
+  }
+
+  override async getSupportedModels(): Promise<ProviderModelsDefinition> {
+    const catalog = await super.getSupportedModels();
+    return catalog.BEDROCK ? catalog : this.resolveCatalog(catalog);
+  }
+
+  override async refreshSupportedModels(): Promise<ProviderModelsDefinition> {
+    const catalog = await super.refreshSupportedModels();
+    return catalog.BEDROCK ? catalog : this.resolveCatalog(catalog);
+  }
+}

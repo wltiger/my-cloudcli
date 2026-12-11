@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { CODEX_PREDEFINED_MODELS } from '@/modules/providers/list/codex/codex-models.provider.js';
-import { createCodexModelCatalogResolver } from '@/modules/providers/list/codex/codex-live-models.js';
+import { CodexLiveProviderModels, createCodexModelCatalogResolver } from '@/modules/providers/list/codex/codex-live-models.js';
 
 /** One `codex debug models` entry, trimmed to the fields CloudCLI reads. */
 const entry = (
@@ -214,4 +214,49 @@ test('while no read has succeeded, the retry after thirty seconds is waited on',
   clock.now = 30_000;
   assert.deepEqual(values(await resolve(CODEX_PREDEFINED_MODELS)), ['gpt-6.2-sol']);
   assert.equal(reads(), 2);
+});
+
+test('Codex off Bedrock passes the built-in catalog to the live resolver', async () => {
+  const resolved = { OPTIONS: [{ value: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' }], DEFAULT: 'gpt-6.2-sol' };
+  const models = new CodexLiveProviderModels({ readBedrockTarget: async () => null }, async (fallback) => {
+    assert.equal(fallback, CODEX_PREDEFINED_MODELS);
+    return resolved;
+  });
+
+  assert.equal(await models.getSupportedModels(), resolved);
+});
+
+test('Codex on Bedrock preserves the catalog and skips the live resolver', async () => {
+  const options = [
+    { value: 'openai.gpt-6-astra', label: 'GPT-6 Astra' },
+    { value: 'openai.gpt-6-sol', label: 'GPT-6 Sol' },
+  ];
+  const source = { region: 'us-east-1', refreshedAt: '2026-12-04T00:00:00.000Z' };
+  let resolves = 0;
+  const models = new CodexLiveProviderModels({
+    readBedrockTarget: async () => ({ endpoint: 'mantle', region: source.region }),
+    loadBedrockCatalog: async () => ({ options, source }),
+    readCliCatalog: async () => ({ models: [] }),
+    readConfiguredModel: async () => 'openai.gpt-6-sol',
+  }, async (fallback) => {
+    resolves += 1;
+    return fallback;
+  });
+
+  const result = await models.getSupportedModels();
+
+  assert.equal(result.OPTIONS, options);
+  assert.equal(result.DEFAULT, 'openai.gpt-6-sol');
+  assert.equal(result.BEDROCK, source);
+  assert.equal(resolves, 0);
+});
+
+test('refreshing Codex off Bedrock also uses the live resolver', async () => {
+  const resolved = { OPTIONS: [{ value: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' }], DEFAULT: 'gpt-6.2-sol' };
+  const models = new CodexLiveProviderModels({ readBedrockTarget: async () => null }, async (fallback) => {
+    assert.equal(fallback, CODEX_PREDEFINED_MODELS);
+    return resolved;
+  });
+
+  assert.equal(await models.refreshSupportedModels(), resolved);
 });

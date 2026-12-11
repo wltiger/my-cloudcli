@@ -103,6 +103,7 @@ const createActions = () => {
     },
     remove: async () => {},
     setCustomModelsOnly: async () => {},
+    refresh: async () => {},
   };
   return { actions, created, updated };
 };
