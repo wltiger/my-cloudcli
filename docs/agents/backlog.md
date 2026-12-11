@@ -37,7 +37,7 @@
     - 期望:重跑只发往发起它的会话;没发出去时如实报告失败。现状:`handleAllowAndRerunAntigravity`(`useChatComposerState.ts`)授权后直接调 `handleSubmitRef.current`,没记发起时的会话;v1.37.12 同步方案 review(codex-sol、agy-g4n)发现,当时决定不修
   - 补两个测试断言
     - 期望:① 排队消息的附件只上传一次(现在只有「从弹窗排队」那条路径有覆盖,之后发送排队草稿、回合进行中排队两条路径没有);② 会话没有后台任务时,「中断并发送」与普通发送行为一致。两条来自 v1.37.5 计划;第 ② 条与定时消息的修复挨着,可一起做
-- 2026-09-28 【bug】上下文与压缩
+- 2026-09-28 【bug+需求】上下文与压缩
   - 压缩后,对压缩之前的消息 Edit and resend 失败
     - 复现:发生一次上下文压缩后,对压缩之前的消息点 Edit and resend
     - 现象:Edit 按钮仍在,但 resume 点指向压缩前的消息,会硬失败(具体报错没实跑确认,开工时查)
@@ -51,6 +51,10 @@
     - 现象:Claude Code 报 running "glm-5.3-flash[1m]" with a 1000000-token context window, not the 1048576 tokens this model declares,CLAUDE_CODE_MAX_CONTEXT_TOKENS was not honored(CLI 太旧,或 CLI 认识该模型名、用自己的窗口);readout 仍显示声明值
     - 现状:v1.37.5 合并时定了 D1(fork-customizations #25):声明值优先于 SDK 报告值,所以 readout 显示声明值是有意的,不一致时只有一条警告。相关 issue #59
     - 期望:待定 —— 两者不一致时 readout 该信谁
+  - CloudCLI 的 Claude Code 设置里能改 Claude 自己的设置项(如自动压缩窗口)
+    - 期望:像 `modelSettings.autoCompactWindow` 这类 Claude Code 设置,能在 CloudCLI 的 Claude Code 设置里直接改,不用手改 Claude 的设置文件
+    - 现状:SDK 0.3.334 起,1M 上下文模型的自动压缩默认值在灰度改到约 400K,要保留 1M 得在 `modelSettings` 里设 `autoCompactWindow`;用户已手动改过(2026-12-11,v1.37.13 同步时提出)
+    - 待补:除了自动压缩窗口,还要放进来哪些设置项
 - 2026-09-28 【bug】聊天显示
   - 聊天输入有序列表时起始编号不是 1
     - 复现:发消息时输入 "3. xxxxx"
@@ -113,9 +117,13 @@
     - 复现:提问面板里打开 Other,写几个字,点全屏按钮(或退出全屏),接着打字
     - 现象:焦点还在 Other 框,但光标在最前面,新打的字插到了开头。补充说明框已修成放末尾(fork #40),Other 框是上游原有行为,没动
     - 期望:切全屏前后光标位置不变(至少在末尾)
-- 2026-11-27 【bug】dev 上两个上游前端测试文件一直失败
+- 2026-11-27 【bug】dev 上一直失败的测试
   - composerSendCleanupScope 与 slashCommandArguments 两个测试文件在 dev 上共 13 个测试失败
     - 复现:在 dev 上跑 `npx vitest run src/modules/chat/tests/composerSendCleanupScope.test.ts src/modules/chat/tests/slashCommandArguments.test.ts`
     - 现象:13 个失败(composerSendCleanupScope 1 个:"the background-work dialog asks about the send" 得到 null;slashCommandArguments 12 个:fetch 调用数 3 ≠ 2)。v1.37.10 同步时在 `git archive dev` 快照上复验过,同样 13 个、报错一致,所以不是那次合并造成的。两个都是上游的测试文件;原因未查
     - 期望:这两个文件在 dev 上全过;若确认只是 Windows 环境问题,记进测试基线(`.claude/CLAUDE.md` 已先记了这 13 个)
     - 现状(2026-12-08,v1.37.12 同步方案 review,codex-sol):composerSendCleanupScope 那 1 个不是环境问题——测试(`:158-174`,现名 "a side question asked for the sending chat after a chat switch leaves the open chat alone")仍按"普通发送直接弹后台任务窗口"写,而 fork #31 从 v1.37.8 起改成"先发,服务器拒了才弹窗",测试没跟着改。应改成先模拟服务器拒发再验证。slashCommandArguments 的 12 个原因仍未查
+  - `claude-turn-compatibility` 的 "changed tool rules are enforced on the next tool use" 一直失败
+    - 复现:在 dev 上跑 `npx tsx --experimental-test-module-mocks --tsconfig server/tsconfig.json --test server/modules/providers/tests/claude-turn-compatibility.test.ts`
+    - 现象:20 过 2 败(这个用例和它所在的套件)。断言期望 `allow: []`,实际是 `TodoRead`、`TodoWrite`、`TaskCreate`、`TaskGet`、`TaskUpdate`、`TaskList` —— fork #34 在 `mapCliOptionsToSDK` 里补进 `allowedTools` 的那六个。dev `e676efbf` 和 `sync/v1.37.13` 上一样(2026-12-11)。测试是 fork 自有的
+    - 期望:这个文件在 dev 上全过。开工先确认是测试期望没跟上 #34,还是工具规则变化真的没生效
