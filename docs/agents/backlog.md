@@ -4,91 +4,118 @@
 
 ## 条目格式
 
-- `- YYYY-MM-DD 【bug|需求】一句话摘要` · 移交(进 issue tracker)或做完即删除
-- bug 补三行:`复现:`(怎么操作出来的)/ `现象:`(实际发生什么、报错信息)/ `期望:`(应该是什么样)
-- 需求补一行:`期望:`(希望能干什么)
-- 只记现象和期望,不写「怎么修」—— 方案开工时定
+- 队列按优先级排,上面先做。每条是一次迭代:相近的需求 / bug 合成一组
+- 组:`- YYYY-MM-DD 【bug|需求|bug+需求】组名` · 日期取组内最早一条 · 移交(进 issue tracker)或做完即删除
+- 子项:一句话摘要;子项做完就从组里删,整组空了删整条
+- bug 子项补三行:`复现:`(怎么操作出来的)/ `现象:`(实际发生什么、报错信息)/ `期望:`(应该是什么样)
+- 需求子项补一行:`期望:`(希望能干什么)
+- 可补 `现状:`(已核查的事实,省得开工时重查);只记现象和期望,不写「怎么修」—— 方案开工时定
 
-## 需求
+## 迭代队列
 
-- 2026-09-28 【需求】压缩上下文后,压缩出来的内容能折叠显示
-  - 期望:压缩后的内容默认收起(折叠),不再作为一长段历史消息全部铺开;需要时可点开查看
-- 2026-09-28 【需求】左侧 panel 支持拖拽调整宽度
-  - 期望:宽度可拖拽调整;当前跨屏下默认太窄,session 标题只能显示一部分
-- 2026-09-28 【需求】左侧 panel 增加「关注」视图,只看活跃 sessions
-  - 期望:除 Projects / Conversations 外加一个视图,只列当前活跃 sessions;Conversations 太长且不想 archive 时用它
-- 2026-09-28 【需求】左侧 panel 过滤/自动树形折叠 /dispatch-agent 派出去的 agent session
-  - 期望:待讨论 —— 过滤掉,或自动树形折叠到父 session 下面
-- 2026-09-28 【需求】插件显示顺序可调整
-  - 期望:用户能自定义插件的显示顺序
-- 2026-09-28 【需求】自定义模型的排序 / 开关 / 复制(配置着但不显示)
-  - 期望:① 能调整自定义模型的显示顺序;② 能单独启用/禁用某个自定义模型 —— 现在配置了却不显示,需要一个开关(或明确的失效提示);③ 能复制一份现有模型配置(改参数用,避免重填)
-  - 现状:ModelLibraryPanel 已有编辑 + 删除(带二次确认);内置模型区是只读列表,不能排序/开关
-- 2026-09-28 【需求】额度 widget:展示 claude / codex / antigravity 的 5h / 周额度剩余
-  - 期望:展示 claude / codex / antigravity 的 5h / 周额度剩余;具体形式待讨论
-- 2026-09-28 【需求】做一个 Antigravity Usage 的 plugin
-  - 期望:以插件形式展示 Antigravity 的 Usage
+- 2026-10-09 【bug+需求】消息发送路径:看起来发了,其实没送达
+  - 推进进程时热切换设置被 CLI 拒绝后,这个进程再也推不进去
+    - 复现:会话有后台任务挂着进程;发一条改了可热切换设置(如 MCP 配置)的消息,CLI 拒绝这次切换(`adopt` 失败)
+    - 现象:这条被拒(弹框);之后即使改回原设置再发,也一直被拒,直到后台任务结束。原因:认领时删掉了挂起句柄,切换失败后没人再登记(fork 原有,v1.37.8 同步 review 的 R-D)
+    - 期望:切换失败后进程还能被后续兼容的消息推入;正确修法要先把改了一半的设置退回去
+  - 被拒的那条发送,聊天里的气泡还留着
+    - 复现:有后台任务时发送被服务端拒绝,在弹框里选「排队」「旁问」或「取消」
+    - 现象:那条没送达的用户消息气泡一直留在聊天里,直到重新加载 transcript(选「仍然发送」不会重复)
+    - 期望:没送达的气泡被拿掉。现状:store 没有删除接口,要穿 store → session 状态 → ChatInterface → composer 四个上游文件(v1.37.8 同步时暂缓)
+  - 两个标签页几乎同时往同一会话发送时,可能把对方的拒绝当成自己的
+    - 复现:同一会话开两个标签页,有后台任务时两边几乎同时发送,其中一条被服务端拒绝
+    - 现象:拒绝只按会话 id 和本标签页最近一次发送对应;v1.37.8 后同会话的所有标签页都收到这次拒绝,另一个标签页可能弹框,选「仍然发送」会停掉后台任务
+    - 期望:每个标签页只对自己那条发送的拒绝做出反应。现状:要给每次发送带一个编号,并让服务端在拒绝里带回来(v1.37.8 code review C-3,暂缓)
+  - 后端下线 / 网络中断时前端仍能提交提示词,界面一直显示「工作中」
+    - 复现:断开网络或把后端停掉,在前端聊天框里发送提示词
+    - 现象:提示词照样能发出去,界面一直停在「工作中」;实际没有提交成功,用户看不出是失败了。已有「Reconnecting」提示(d4dd34da),但发送路径没拦
+    - 期望:检测到网络中断 / 后端不可达时给出明确提示或状态指示,不要停在假的「工作中」;并说明重连后如何处理那条消息
+    - 待补:WebSocket 断线时的表现(是否有重连、是否静默失败)尚未确认,开工时查
+  - Antigravity「允许并重跑」被拦下时仍显示成功
+    - 复现:Antigravity 会话里在权限提示上点「允许并重跑」,授权请求还没回来时切到另一个会话(路由已变、新会话还没加载完)
+    - 现象:重跑被 upstream 的路由会话检查(#1932)拦下,但按钮这边仍拿到 `{ success: true }`;已加载完的另一个会话则会收到这条重跑的提示词
+    - 期望:重跑只发往发起它的会话;没发出去时如实报告失败。现状:`handleAllowAndRerunAntigravity`(`useChatComposerState.ts`)授权后直接调 `handleSubmitRef.current`,没记发起时的会话;v1.37.12 同步方案 review(codex-sol、agy-g4n)发现,当时决定不修
+  - 补两个测试断言
+    - 期望:① 排队消息的附件只上传一次(现在只有「从弹窗排队」那条路径有覆盖,之后发送排队草稿、回合进行中排队两条路径没有);② 会话没有后台任务时,「中断并发送」与普通发送行为一致。两条来自 v1.37.5 计划;第 ② 条与定时消息的修复挨着,可一起做
+- 2026-09-28 【bug】上下文与压缩
+  - 压缩后,对压缩之前的消息 Edit and resend 失败
+    - 复现:发生一次上下文压缩后,对压缩之前的消息点 Edit and resend
+    - 现象:Edit 按钮仍在,但 resume 点指向压缩前的消息,会硬失败(具体报错没实跑确认,开工时查)
+    - 期望:压缩前的消息仍能被 Edit and resend(行为与压缩前一致)
+  - 压缩后,聊天框里的上下文数量没刷新
+    - 复现:发生一次上下文压缩后,看聊天框显示的上下文占用数量
+    - 现象:数量还是压缩前的值。runtime 只从 assistant 消息的 usage 刷新数量,没处理压缩边界
+    - 期望:压缩后上下文数量刷新为当前实际值
+  - 声明窗口与 SDK 报告窗口不一致时,readout 该信谁
+    - 复现:用自定义模型 "glm-5.3-flash[1m]"(声明 1048576 context)跑 Claude Code
+    - 现象:Claude Code 报 running "glm-5.3-flash[1m]" with a 1000000-token context window, not the 1048576 tokens this model declares,CLAUDE_CODE_MAX_CONTEXT_TOKENS was not honored(CLI 太旧,或 CLI 认识该模型名、用自己的窗口);readout 仍显示声明值
+    - 现状:v1.37.5 合并时定了 D1(fork-customizations #25):声明值优先于 SDK 报告值,所以 readout 显示声明值是有意的,不一致时只有一条警告。相关 issue #59
+    - 期望:待定 —— 两者不一致时 readout 该信谁
+- 2026-09-28 【bug】聊天显示
+  - 聊天输入有序列表时起始编号不是 1
+    - 复现:发消息时输入 "3. xxxxx"
+    - 现象:历史消息显示为 "1. xxxx"。用户消息走 Markdown 渲染,自定义的 ol 渲染器丢了起始编号
+    - 期望:编号按用户输入原样显示("3. xxxxx")
+  - 滚动聊天记录视图抖动 / 跳动(手机上明显)
+    - 复现:滚动历史记录,手机(触屏)上尤其明显
+    - 现象:滚动时视图抖动,甚至反复停留跳动在同一个位置
+    - 现状:upstream 6c8e8be7 已修一个相关的死循环(行在懒加载边缘反复重挂,Safari 每帧跳 116px);手机上未复测,复测仍抖才继续做
+    - 期望:滚动平滑稳定,能正常翻查历史记录
+- 2026-09-28 【需求】模型与 effort(先真机探测,再写测试和 UI)
+  - 真机探测 effort 行为,再把确认值固化成测试
+    - 期望:① 测出 SDK 不传 effort 时实际用的档位(决定 fork 里 opus → medium、sonnet → xhigh 是升还是降;官方目录那个 high 从没生效过,真正基准是 SDK 默认值);② 确认 Haiku 5.5 是否真支持 low/medium/high/xhigh/max 以及 ultracode(当前按完整档位配,依据来自仓库外,代码里无模型能力门控);③ 确认 opusplan(planning 用 Opus、执行用 Sonnet)收到单一 effort(现在下发 high)时怎么分给两个阶段,还是忽略;④ 把确认后的值写成目录档位的测试(现有 effort 解析测试全用自定义模型夹具,真实目录值没守住)
+    - 顺序:先测,再写测试 —— ② 的结果可能删减 Haiku 的档位
+  - 模型菜单里「Default」档位显示实际生效的档位
+    - 期望:选 Default 时只显示字面量 "Default",看不出会解析成哪一档(如 opus 是 medium)。想看到 "Default (medium)";未声明默认值的模型依赖上面 ① 的结果
+  - 自定义模型管理:排序 / 启用禁用 / 复制 / 默认 Reasoning 档位
+    - 期望:① 调整自定义模型的显示顺序;② 单独启用 / 禁用某个自定义模型 —— 现在配置了却不显示,需要一个开关(或明确的失效提示);③ 复制一份现有模型配置(改参数用,避免重填);④ 为自定义模型指定「默认用哪一档 Reasoning」
+    - 现状:ModelLibraryPanel 只有编辑 + 删除(带二次确认),内置模型区只读;Reasoning 选项排序已修(v1.37.4);后端已能存默认档位(effort.default),Claude 运行时已会解析,缺界面选择控件;Codex / OpenCode 运行时仍丢弃 'default' 哨兵
+- 2026-09-28 【需求】侧栏 session 管理
+  - 左侧 panel 增加手动「关注」视图
+    - 期望:在现有 running tab(只列正在忙的 session)之外,能手动标记关注的 session,并有一个只列它们的视图;Conversations 太长且不想 archive 时用它
+  - 过滤 / 自动树形折叠 /dispatch-agent 派出去的 agent session(对应 issue #58)
+    - 期望:待讨论 —— 过滤掉,或自动树形折叠到父 session 下面。#58 里没有「树形折叠」这个想法
+- 2026-09-28 【需求】插件与额度
+  - 插件显示顺序可调整
+    - 期望:用户能自定义插件的显示顺序
+  - 额度展示:claude / codex / antigravity 的 5h / 周额度剩余
+    - 期望:展示三者的 5h / 周额度剩余;具体形式待讨论
+    - 现状:claude / codex 已有推荐的第三方插件(Claude Usage / Codex Usage),缺口是 antigravity。agy 的额度只在它的交互式 /usage 面板里,ADR 0013 规定不读它的 keyring token,目前没有批准的数据来源,开工先确认可行性
+  - 插件出错时页面只显示 `RPC error <状态码>`,看不到插件返回的真实原因
+    - 复现:插件后端返回非 2xx(如 Codex Usage 插件在 Windows 上启动 codex 失败时返回 502)
+    - 现象:插件页面只显示 "RPC error 502";插件响应体里其实写了原因(`{"error":"Unable to start Codex CLI: spawn codex ENOENT"}`),被丢掉了
+    - 期望:插件页面能看到插件返回的错误原因
+    - 现状:丢弃发生在 `src/modules/plugins/PluginTabContent.tsx:114` 和 `src/modules/plugins/tool-renderers/PluginToolRenderer.tsx:80`(上游文件);2026-12-05 决定当时不改,先记在这里
+  - 插件按路径归档 / 删除项目,在 Windows 上可能找不到项目
+    - 复现:Windows 上插件调用 host 的 `archiveProject('D:\\code\\foo')` 或 `deleteProject('D:/code/foo')`,路径大小写或斜杠方向跟项目列表里的不同
+    - 现象:返回 `No project at ...`。upstream #1880 新加的 `usePluginProjectActions.ts` 只去掉末尾斜杠后精确比较;fork #24 在 Windows 上把项目路径统一成小写
+    - 期望:按 Windows 路径规则比较(不分大小写、`\` 和 `/` 等价),POSIX 保持区分大小写。现状:v1.37.12 同步方案 review 发现;当时还没有插件用这个接口,决定不修
 - 2026-10-03 【需求】claude session 支持以指定的主线程 agent 启动(等价 claude --agent)
   - 期望:claude session 能选主线程 agent(每会话选、会话内可切换);选项来自项目 .claude/agents/ 与 ~/.claude/agents/ 的 agent 定义,默认标准 Claude Code
-- 2026-10-09 【需求】实测 Claude Code SDK 自己的默认 reasoning effort
-  - 期望:测出 SDK 在不传 effort 时实际用的档位。这决定 fork 里 opus → medium、sonnet → xhigh 到底是升还是降(官方目录那个 high 从没生效过,真正基准是 SDK 默认值),不测出来无法判断改动是否合理
-- 2026-10-09 【需求】真机确认 Haiku 5.5 支持的 effort 档位
-  - 期望:确认 Haiku 5.5 是否真支持 low/medium/high/xhigh/max 以及 ultracode(展开成 xhigh + enableWorkflows)。当前 fork 按「支持完整档位」配了目录,但依据来自仓库外,代码里无模型能力门控,不支持的档位会照发出去由 CLI 拒绝或忽略
-- 2026-10-09 【需求】opusplan 档位下发 effort 后 SDK 如何分配给两个阶段
-  - 期望:opusplan 的语义是「planning 用 Opus、执行用 Sonnet」,现在 fork 会真的把 effort: high 下发给 SDK。确认 SDK 收到单一 effort 时是怎么分给两个阶段的,还是根本忽略
-- 2026-10-09 【需求】模型菜单里「Default」档位显示不出实际生效的档位
-  - 期望:选 Default 时,菜单只显示字面量 "Default",看不出它实际会解析成哪一档(如 opus 是 medium)。想看到 "Default (medium)" 这类提示
-- 2026-10-09 【需求】Claude 目录档位的实际值缺测试覆盖
-  - 期望:现有 3 个 effort 解析测试全用自定义模型夹具,目录里的真实档位(opus / haiku 等)没有测试守住。补一组针对目录值的断言,改动目录时能立刻发现解析结果变了
-
-- 2026-10-18 【需求】补两个测试断言：排队附件不重复上传；没有后台任务时中断与普通发送一致
-  - 期望:① 排队消息的附件只上传一次，不重复上传；② 会话没有后台任务时，「中断并发送」与普通发送行为一致。这两条是 v1.37.5 计划里写过的测试要求，目前没有覆盖
-
-## BUG
-
-- 2026-12-05 【bug】插件出错时页面只显示 `RPC error <状态码>`,看不到插件返回的真实原因
-  - 复现:插件后端返回非 2xx(如 Codex Usage 插件在 Windows 上启动 codex 失败时返回 502)
-  - 现象:插件页面只显示 "RPC error 502";插件响应体里其实写了原因(`{"error":"Unable to start Codex CLI: spawn codex ENOENT"}`),被丢掉了
-  - 期望:插件页面能看到插件返回的错误原因
-  - 现状:丢弃发生在 `src/modules/plugins/PluginTabContent.tsx:114` 和 `src/modules/plugins/tool-renderers/PluginToolRenderer.tsx:80`(上游文件);2026-12-05 决定当时不改,先记在这里
-- 2026-09-28 【bug】聊天输入有序列表时起始编号不是 1(如 "3. xxxxx"),历史里显示成 "1. xxxx"
-  - 复现:发消息时输入 "3. xxxxx"
-  - 现象:历史消息显示为 "1. xxxx";用户怀疑是 markdown 格式化问题
-  - 期望:编号按用户输入原样显示("3. xxxxx")
-- 2026-09-28 【bug】滚动聊天记录视图抖动/跳动(手机上明显),难以上下翻查
-  - 复现:滚动历史记录,手机(触屏)上尤其明显
-  - 现象:滚动时视图抖动,甚至反复停留跳动在同一个位置
-  - 期望:滚动平滑稳定,能正常翻查历史记录
-- 2026-09-28 【bug】CLAUDE_CODE_MAX_CONTEXT_TOKENS 未生效:"glm-5.3-flash[1m]" 实际窗口与声明值不符,readout 仍显示声明值
-  - 复现:用自定义模型 "glm-5.3-flash[1m]"(声明 1048576 context)跑 Claude Code
-  - 现象:错误原文 — Claude Code is running "glm-5.3-flash[1m]" with a 1000000-token context window, not the 1048576 tokens this model declares. CLAUDE_CODE_MAX_CONTEXT_TOKENS was not honored — either the installed Claude Code is too old to know it, or Claude Code recognizes this model name and uses its own window. The context readout still shows the declared value.
-  - 期望:readout 与实际窗口一致(或 CLAUDE_CODE_MAX_CONTEXT_TOKENS 生效);具体在哪一侧修,开工时定
-- 2026-09-28 【bug】自定义模型的 Reasoning 选项排序混乱,且没有「默认档位」可选
-  - 复现:打开自定义模型的 Reasoning 下拉
-  - 现象:选项顺序混乱,如出现 Default / Low / Max / High;且无法为自定义模型指定「默认用哪一档」
-  - 期望:选项按强度合理顺序排列;并支持指定默认 effort —— 即本次给内置模型加的能力(目录 `effort.default` + 运行时把 `'default'` 哨兵解析成它)也要适用于自定义模型,让其默认档位可配、可选
-- 2026-09-28 【bug】antigravity provider 的 tool use 渲染不如 Claude Code 美观
-  - 复现:用 antigravity provider 发消息,触发 tool use
-  - 现象:tool use 的渲染效果不太美观,与 Claude Code provider 的不一致
-  - 期望:对齐 Claude Code provider 的 tool use 渲染效果
-- 2026-09-30 【bug】上下文压缩后,似乎无法对压缩之前的对话 Edit and resend
-  - 复现:发生一次上下文压缩后,对压缩之前的消息点 Edit and resend
-  - 现象:待补 —— 用户说「好像不能」,具体表现/报错尚未确认,开工时查
-  - 期望:压缩前的消息仍能被 Edit and resend(行为与压缩前一致)
-- 2026-09-30 【bug】上下文压缩后,聊天框里的上下文数量没刷新
-  - 复现:发生一次上下文压缩后,看聊天框显示的上下文占用数量
-  - 现象:数量还是压缩前的值,没跟着压缩结果更新
-  - 期望:压缩后上下文数量刷新为当前实际值
-- 2026-10-09 【bug】后端下线/网络中断时前端仍能提交提示词,界面一直显示「工作中」但其实没提交
-  - 复现:断开网络或把后端停掉,在前端聊天框里发送提示词
-  - 现象:提示词照样能发出去,界面一直停在「工作中」状态;实际并没有提交成功,用户看不出是失败了
-  - 期望:检测到网络中断/后端不可达时给出明确提示或状态指示(如「连接已断开」「后端不可达」),不要让界面停在假的「工作中」;并说明重连后如何处理那条消息
-  - 待补:WebSocket 断线时的表现(是否有重连、是否静默失败)尚未确认,开工时查
-- 2026-10-04 【bug】外部删除 session 后,claude 侧同步清除但 agy(antigravity)侧没清
-  - 复现:在 CloudCLI 外(原生 CLI/文件)删除一个 antigravity session,回 UI 看同步结果
-  - 现象:claude 的 session 同步后清掉了,agy 的还在
-  - 期望:外部删除后 agy session 也被清除,与 claude 行为一致
-- 2026-10-18 【bug】定时消息到点时若会话有后台任务,消息可能被静默丢弃(显示已发送但未送达)
-  - 复现:会话里有后台任务在跑(如后台 Bash、子代理),且定时消息的设置(model / effort 等)与该会话持有的进程不一致,到点发送
-  - 现象:消息没有送达;定时列表里该条显示「已发送」;界面没有任何提示。v1.37.5 合并(73721fdb)引入,dev 上同样场景能送达
-  - 期望:到点时有后台任务也要送达,或明确告知没送达(标记失败并通知用户);具体怎么做开工时定
+- 2026-10-20 【需求】Windows 打开资源管理器真正防重复窗口
+  - 在 Windows 上复用/聚焦已有资源管理器窗口,而不是每次新开
+    - 期望:反复触发"在资源管理器中打开"时不叠加窗口(聚焦已开着的对应窗口)
+    - 现状:已调研 —— `explorer.exe` 每次调用必开新顶级窗口,无命令行参数可聚焦已有窗口;复用需 Win32 `EnumWindows`(类名 `CabinetWClass`)+ `SetForegroundWindow`,但窗口标题只显示文件夹叶子名,同名目录(不同盘/路径)无法可靠区分,可靠方案需 COM 读窗口当前目录,复杂度高。当前迭代先用服务端 1 秒冷却兜底,真正窗口复用另开工
+- 2026-10-30 【需求】插件页面代理(feat/proxy-browser-core)
+  - 插件相关功能不该在本仓库里改代码,分支上已提交的插件页面代理要单独处理
+    - 期望:待补 —— 只说了「不应该在这里改代码加插件相关功能,先合并上游同步,以后单独处理」;这批代码最终怎么处理开工时定
+    - 现状:分支 `feat/proxy-browser-core` 只在本地、没推送,比 dev 多 3 个 commit(5b5ec97b、1f459ff8、2cbc6808),不在 dev 上,不随 v1.37.6 同步进入 dev。内容:核心里新增 `/api/plugins/<name>/proxy/...` 插件页面代理(`server/modules/plugins/plugin-proxy.{module,routes,service}.ts` + 367 行测试),另改了 2 个上游文件(`server/index.ts`、`server/modules/plugins/index.ts` 各加 2 行),并在 fork-customizations 中英两份加了 #40。该分支改过的文件和上游 v1.37.6 改过的文件没有重叠
+- 2026-11-11 【bug】AskUserQuestion 面板与问答卡片(既有问题,补充说明功能的方案 review 发现)
+  - 最后一题按 Enter,不管 Submit 按钮是否变灰都会提交
+    - 复现:提问面板停在最后一题,当前题和其他题都没选任何东西,在面板上按 Enter
+    - 现象:Submit 按钮是灰的(点不了),但 Enter 照样提交,发出空答案。容器的 Enter 处理(`AskUserQuestionPanel.tsx:188-191`)不检查按钮的 disabled 条件(`:260`)
+    - 期望:Enter 和 Submit 按钮的可提交条件一致
+  - OpenCode 多选时,选项名里带 ", " 会被拆成几块显示
+    - 复现:OpenCode 多选题,选中一个名字里带 ", " 的选项(如 `Large, wide`)和另一个选项
+    - 现象:问答卡片把答案按 ", " 拆开,显示成多个 chip,拆出来的部分标成 (custom),展开后该选项也不打勾。原因:`opencode-sessions.provider.ts:195` 先 `join(', ')`,`QuestionAnswerContent.tsx:53-57` 再按 ", " 拆
+    - 期望:选项名原样显示成一个 chip,并在展开时打勾
+  - Other 输入框切全屏后,光标跑到已写文字的开头
+    - 复现:提问面板里打开 Other,写几个字,点全屏按钮(或退出全屏),接着打字
+    - 现象:焦点还在 Other 框,但光标在最前面,新打的字插到了开头。补充说明框已修成放末尾(fork #40),Other 框是上游原有行为,没动
+    - 期望:切全屏前后光标位置不变(至少在末尾)
+- 2026-11-27 【bug】dev 上两个上游前端测试文件一直失败
+  - composerSendCleanupScope 与 slashCommandArguments 两个测试文件在 dev 上共 13 个测试失败
+    - 复现:在 dev 上跑 `npx vitest run src/modules/chat/tests/composerSendCleanupScope.test.ts src/modules/chat/tests/slashCommandArguments.test.ts`
+    - 现象:13 个失败(composerSendCleanupScope 1 个:"the background-work dialog asks about the send" 得到 null;slashCommandArguments 12 个:fetch 调用数 3 ≠ 2)。v1.37.10 同步时在 `git archive dev` 快照上复验过,同样 13 个、报错一致,所以不是那次合并造成的。两个都是上游的测试文件;原因未查
+    - 期望:这两个文件在 dev 上全过;若确认只是 Windows 环境问题,记进测试基线(`.claude/CLAUDE.md` 已先记了这 13 个)
+    - 现状(2026-12-08,v1.37.12 同步方案 review,codex-sol):composerSendCleanupScope 那 1 个不是环境问题——测试(`:158-174`,现名 "a side question asked for the sending chat after a chat switch leaves the open chat alone")仍按"普通发送直接弹后台任务窗口"写,而 fork #31 从 v1.37.8 起改成"先发,服务器拒了才弹窗",测试没跟着改。应改成先模拟服务器拒发再验证。slashCommandArguments 的 12 个原因仍未查
