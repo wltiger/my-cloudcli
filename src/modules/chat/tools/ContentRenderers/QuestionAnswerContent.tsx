@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useChatFontClasses } from '@/shared/hooks/useChatTypography';
 import type { Question } from '@/shared/types';
 import { AskQuestionNotesLine } from '@/modules/chat/tools/ContentRenderers/AskQuestionNotesLine';
+import { AskQuestionText } from '@/modules/chat/tools/InteractiveRenderers/AskQuestionText';
 import { readQuestionNotes } from '@/modules/chat/utils/askQuestionNotes';
 
 type QuestionAnswerContentProps = {
@@ -103,9 +104,10 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({
                     </span>
                   )}
                 </div>
-                <div className={`mt-0.5 ${fontClasses.answeredQuestion} leading-snug text-gray-600 dark:text-gray-400`}>
-                  {q.question}
-                </div>
+                <AskQuestionText
+                  text={q.question}
+                  className={`mt-0.5 ${fontClasses.answeredQuestion} leading-snug text-gray-600 dark:text-gray-400`}
+                />
 
                 {!isExpanded && answerLabels.length > 0 && (
                   <div className="mt-1.5 flex flex-wrap gap-1">
@@ -175,11 +177,12 @@ export const QuestionAnswerContent: React.FC<QuestionAnswerContentProps> = ({
                             {opt.label}
                           </span>
                           {opt.description && (
-                            <span className={`mt-0.5 block ${fontClasses.optionDescription} ${
-                              wasSelected ? 'text-blue-600/70 dark:text-blue-300/70' : 'text-gray-400 dark:text-gray-600'
-                            }`}>
-                              {opt.description}
-                            </span>
+                            <AskQuestionText
+                              text={opt.description}
+                              className={`mt-0.5 ${fontClasses.optionDescription} ${
+                                wasSelected ? 'text-blue-600/70 dark:text-blue-300/70' : 'text-gray-400 dark:text-gray-600'
+                              }`}
+                            />
                           )}
                         </div>
                       </div>

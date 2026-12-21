@@ -127,3 +127,7 @@
     - 复现:在 dev 上跑 `npx tsx --experimental-test-module-mocks --tsconfig server/tsconfig.json --test server/modules/providers/tests/claude-turn-compatibility.test.ts`
     - 现象:20 过 2 败(这个用例和它所在的套件)。断言期望 `allow: []`,实际是 `TodoRead`、`TodoWrite`、`TaskCreate`、`TaskGet`、`TaskUpdate`、`TaskList` —— fork #34 在 `mapCliOptionsToSDK` 里补进 `allowedTools` 的那六个。dev `e676efbf` 和 `sync/v1.37.13` 上一样(2026-12-11)。测试是 fork 自有的
     - 期望:这个文件在 dev 上全过。开工先确认是测试期望没跟上 #34,还是工具规则变化真的没生效
+- 2026-12-21 【需求】Antigravity 的提问在 CloudCLI 里能回答
+  - agy 的 `ask_question` 在 CloudCLI 里被自动跳过,改成可点选回答的卡片
+    - 期望:agy 提问时 CloudCLI 显示和其他 provider 一样的提问面板;用户提交后,答案拼成一条普通消息发给 agy,作为下一轮
+    - 现状:CloudCLI 用 headless `agy -p` 跑,`ask_question` 一调用就记成 `User Skipped`(`server/modules/providers/tests/fixtures/antigravity-tool-mapping.json` 里创建和完成在同一秒),界面上只看到已跳过的问答卡片。`use-auq` skill 已要求 agent 在答案被跳过时把问题写进正文并结束这一轮,所以卡片的答案可以作为下一条消息接上。2026-12-21 定为单独做

@@ -793,3 +793,13 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 **和官方的差异。** 面板每次变化都把状态存进 localStorage 的 `cloudcli:ask-question-draft:<requestId>`，挂载时从这里恢复（刷新后请求 id 不变）。草稿在这些时候删掉：用户提交（Codex 异步提问要等 Codex 确认接收才删，因为可能发送失败）、跳过，或者任何标签页收到这个请求的 `permission_resolved` / `permission_cancelled`；残留的草稿（比如服务器重启后请求没了）7 天后过期，在面板第一次读草稿时检查。Codex 保密题的文字和补充不保存（第 44 条）。服务端也存着草稿时（Codex 异步答案发送失败，第 40 条），用浏览器里的，因为它更新。
 
 **同步官方时怎么办。** 两边都留。如果官方重做了面板的状态，把初始值重新接到 `useAskQuestionDraft`，保存调用放在 `useAskQuestionNotes` 之后。如果官方自己做了草稿保存，用官方的并撤掉这一条。
+
+## 47. 问题面板按 Markdown 显示，问题和选项一起滚动，用量按钮放进底栏
+
+**涉及文件。** *本 fork 自有：* `src/modules/chat/tools/InteractiveRenderers/AskQuestionText.tsx`（问题正文或选项说明，交给聊天记录用的 `Markdown` 并开 `breaks`），`src/modules/chat/tools/InteractiveRenderers/questionPanelUsageContext.ts`（输入区把用量按钮传给问题面板用的 context），测试 `src/modules/chat/tests/askQuestionLayout.test.tsx`。*官方文件（只加了小接入）：* `src/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel.tsx`（问题正文和选项说明改用 `AskQuestionText`；问题从头部挪出来，和选项放进同一个滚动区，非全屏时上限 `max-h-[50vh]`，取代选项原来自己的 `max-h-48`；底栏右侧一组最前面放 context 给的用量按钮，Codex 异步提问除外），`src/modules/chat/tools/ContentRenderers/QuestionAnswerContent.tsx`（已回答卡片的问题和选项说明改用 `AskQuestionText`），`src/modules/chat/composer/ChatComposer.tsx`（`usageInQuestionPanel`；`PermissionRequestsBanner` 外面包一层 `QuestionPanelUsageContext.Provider`；官方单独那一行用量按钮，只在没有 AskUserQuestion 面板接走按钮时才显示，也就是 MCP elicitation 的时候）。
+
+**为什么改。** agent 会把问题分行、列成列表（`~/.claude/skills` 里的 `use-auq` skill 就要求这样写），但面板把正文当成一段文字显示，所有行挤在一起。长问题没有高度上限，会把输入区顶出聊天区底部，不进全屏就点不到 Submit。官方 #1785 让问题弹出时用量按钮仍然可见，但放在面板下面单独一行，结果底部多出一个孤零零的按钮。
+
+**和官方的差异。** 问题正文和选项说明按 Markdown 显示，单个换行也保留，打开的面板和已回答卡片都一样。非全屏时，问题和选项共用一个滚动区，高度上限是半个窗口；头部和底栏不在滚动区里。用量按钮放在面板底栏，挨着 Back/Submit。MCP elicitation 仍用官方那单独一行；Codex 异步提问的用量仍在输入框里，和官方一样。
+
+**同步官方时怎么办。** 用我的。每处接入只有几行：文字渲染重新接到 `AskQuestionText`，问题和选项重新包进有上限的滚动区，官方那一行保留 `usageInQuestionPanel` 判断。如果官方自己把问题正文做成了 Markdown，或者自己挪了用量按钮，用官方的，并删掉这一条里对应的部分。官方的 `questionPanelTokenUsage.test.tsx` 在问题打开时必须仍然只找到一个用量按钮。

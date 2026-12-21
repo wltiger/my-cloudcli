@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useRef, useEffect, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PermissionPanelProps,Question } from '@/shared/types';
@@ -9,6 +9,8 @@ import { useAskQuestionNotes } from '@/modules/chat/hooks/useAskQuestionNotes';
 import { useAskQuestionDraft, useSaveAskQuestionDraft } from '@/modules/chat/hooks/useAskQuestionDraft';
 import { clearAskQuestionDraft } from '@/modules/chat/utils/askQuestionDraft';
 import { AskQuestionSecretField } from '@/modules/chat/tools/InteractiveRenderers/AskQuestionSecretField';
+import { AskQuestionText } from '@/modules/chat/tools/InteractiveRenderers/AskQuestionText';
+import { QuestionPanelUsageContext } from '@/modules/chat/tools/InteractiveRenderers/questionPanelUsageContext';
 
 /** Stable fallback so the memoized handlers below are not invalidated on every
  *  render by a fresh `[]` literal when a request carries no questions. */
@@ -41,6 +43,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   sessionTitle,
 }) => {
   const { t } = useTranslation();
+  // The composer's token usage button, shown in the footer (fork).
+  const tokenUsage = useContext(QuestionPanelUsageContext);
   const input = request.input as { questions?: Question[] } | undefined;
   const questions: Question[] = input?.questions ?? NO_QUESTIONS;
   // Only the inline sizes follow the reader's level. Fullscreen keeps its own,
@@ -325,6 +329,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       </button>
 
       <div className="flex items-center gap-1.5">
+        {!isCodexAsync && tokenUsage}
         {!isSingle && !isFirst && (
           <button
             type="button"
@@ -383,8 +388,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         {/* Accent line */}
         <div className="absolute left-0 right-0 top-0 h-[2px] bg-gradient-to-r from-blue-500 via-cyan-400 to-teal-400" />
 
-        {/* Header + Question — compact */}
-        <div className="px-4 pb-2 pt-3.5">
+        {/* Header — compact */}
+        <div className="px-4 pt-3.5">
           {isCodexAsync && answerContext?.answerError && <p role="alert" className="mb-2 text-xs text-destructive">{answerContext.answerError}</p>}
           <div className="mb-1.5 flex items-center gap-2.5">
             {/* Question icon */}
@@ -448,18 +453,23 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
               ))}
             </div>
           )}
+        </div>
 
-          {/* Question text */}
-          <p className={`font-medium leading-snug text-gray-900 dark:text-gray-100 ${isFullscreen ? 'text-[19px]' : fontClasses.question}`}>
-            {q.question}
-          </p>
+        {/* Question and options scroll together under a height cap, so a long
+            question cannot push the footer (and Submit) off screen (fork). */}
+        <div className={`scrollbar-thin ${isFullscreen ? '' : 'max-h-[50vh] overflow-y-auto'}`}>
+        <div className="px-4 pb-2">
+          <AskQuestionText
+            text={q.question}
+            className={`font-medium leading-snug text-gray-900 dark:text-gray-100 ${isFullscreen ? 'text-[19px]' : fontClasses.question}`}
+          />
           {multi && (
             <span className="text-[10px] text-gray-400 dark:text-gray-500">Select all that apply</span>
           )}
         </div>
 
         {/* Options — tight spacing */}
-        <div className={`scrollbar-thin px-4 pb-2 ${isFullscreen ? '' : 'max-h-48 overflow-y-auto'}`} role={multi ? 'group' : 'radiogroup'} aria-label={q.question}>
+        <div className="px-4 pb-2" role={multi ? 'group' : 'radiogroup'} aria-label={q.question}>
           <div className="space-y-1">
             {q.options.map((opt, optIdx) => {
               const isSelected = selected.has(opt.label);
@@ -496,15 +506,16 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
                       {opt.label}
                     </div>
                     {opt.description && (
-                      <div className={`leading-snug transition-colors duration-150 ${
-                        isFullscreen ? 'mt-1 text-[15px]' : fontClasses.optionDescription
-                      } ${
-                        isSelected
-                          ? 'text-blue-600/70 dark:text-blue-300/70'
-                          : 'text-gray-400 dark:text-gray-500'
-                      }`}>
-                        {opt.description}
-                      </div>
+                      <AskQuestionText
+                        text={opt.description}
+                        className={`leading-snug transition-colors duration-150 ${
+                          isFullscreen ? 'mt-1 text-[15px]' : fontClasses.optionDescription
+                        } ${
+                          isSelected
+                            ? 'text-blue-600/70 dark:text-blue-300/70'
+                            : 'text-gray-400 dark:text-gray-500'
+                        }`}
+                      />
                     )}
                   </div>
 
@@ -615,6 +626,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
               }}
             />
           </div>
+        </div>
         </div>
 
         {!isFullscreen && footer}

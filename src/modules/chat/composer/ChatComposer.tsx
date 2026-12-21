@@ -44,6 +44,7 @@ import { ScheduledMessageList } from '@/modules/chat/composer/ScheduledMessageLi
 import ComposerModelMenu from '@/modules/chat/composer/ComposerModelMenu';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
 import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
+import { QuestionPanelUsageContext } from '@/modules/chat/tools/InteractiveRenderers/questionPanelUsageContext';
 
 type MentionableFile = {
   name: string;
@@ -309,6 +310,10 @@ export default function ChatComposer({
     (r) => (r.toolName === 'AskUserQuestion' && (r.context as { answerFormat?: string } | undefined)?.answerFormat !== 'codex-async')
       || r.toolName === MCP_ELICITATION_TOOL_NAME
   );
+  // An agent's question shows the token usage in its own footer (fork).
+  const usageInQuestionPanel = pendingPermissionRequests.some(
+    (r) => r.toolName === 'AskUserQuestion' && (r.context as { answerFormat?: string } | undefined)?.answerFormat !== 'codex-async'
+  );
 
   // Hide the thinking/status bar while any permission request is pending
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
@@ -358,6 +363,7 @@ export default function ChatComposer({
 
       {pendingPermissionRequests.length > 0 && (
         <div className={`mx-auto mb-3 ${widthClasses.column}`}>
+          <QuestionPanelUsageContext.Provider value={usageInQuestionPanel ? <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} /> : null}>
           <PermissionRequestsBanner
             pendingPermissionRequests={pendingPermissionRequests}
             providerLabel={providerLabel}
@@ -365,6 +371,7 @@ export default function ChatComposer({
             handleGrantToolPermission={handleGrantToolPermission}
             sessionTitle={sessionTitle}
           />
+          </QuestionPanelUsageContext.Provider>
         </div>
       )}
 
@@ -422,7 +429,7 @@ export default function ChatComposer({
 
       {/* The question panel replaces the input, but how to answer often depends on
           how much context is left, so the token usage stays reachable below it. */}
-      {hasQuestionPanel && (
+      {hasQuestionPanel && !usageInQuestionPanel && (
         <div className={`mx-auto flex ${widthClasses.column} justify-end`}>
           <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
         </div>
