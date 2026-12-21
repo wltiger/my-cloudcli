@@ -60,7 +60,7 @@ const WAIT_FOR_ANSWERS_RULE = [
   'Every question you ask the user is required, even one you would otherwise treat as optional.',
   'After asking with `request_user_input_async`, keep doing work that does not depend on the answer, but never do dependent work on an assumption; elapsed time is not an answer.',
   'When no independent work is left, call `sleep` with `duration_ms: 43200000` (the maximum); a reply ends the sleep early. If the sleep ends without a reply, sleep again. Do not end your turn while a question is unanswered.',
-  `An answer may end with a \`${NOTE_PREFIX}...\` line: context the user added to the picked option; follow it. An answer of \`${SKIPPED_ANSWER}\` means the user chose not to answer; decide that point yourself and say what you decided.`,
+  `An answer may end with a \`${NOTE_PREFIX}...\` line: context the user added to the picked option; follow it. An answer of \`${SKIPPED_ANSWER}\` is not a decision: list the skipped questions in your reply, each with the option you would pick, then end your turn and wait for the user's reply.`,
 ].join('\n');
 
 function questionEvent(requestId: string, pending: PendingQuestions) {
