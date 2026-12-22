@@ -112,12 +112,6 @@ export default function AppearanceSettingsTab({
         </SettingsCard>
       </SettingsSection>
 
-      <SettingsSection title={t('appearanceSettings.chatFont.section', { defaultValue: 'Chat' })}>
-        <SettingsCard>
-          <ChatFontSettingsRow />
-        </SettingsCard>
-      </SettingsSection>
-
       <SettingsSection title={t('appearanceSettings.codeEditor.title')}>
         <SettingsCard divided>
           <SettingsRow
@@ -195,6 +189,8 @@ export default function AppearanceSettingsTab({
               <option value="none">{t('appearanceSettings.chatSpacing.none', 'None')}</option>
             </select>
           </SettingsRow>
+
+          <ChatFontSettingsRow />
 
           <SettingsRow
             label={t('appearanceSettings.chatFontSize.label', 'Reading font size')}

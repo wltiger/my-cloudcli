@@ -377,10 +377,7 @@ export function useChatRealtimeHandlers({
         notifyCodexWriterRefused(String(msg.sessionId), typeof msg.clientSendId === 'string' ? msg.clientSendId : undefined);
       }
 
-      // --- Streaming: buffer per session for performance ---
-      // Viewed or not, a session's text reaches the store the same way: its
-      // own buffer, flushed by its own timer into its streaming row. Appending
-      // raw deltas for background sessions instead gave them one row per chunk.
+      // --- Streaming: buffer for performance ---
       if (msg.kind === 'stream_delta') {
         const text = (msg.content as string) || '';
         if (!text || !sid) return;
