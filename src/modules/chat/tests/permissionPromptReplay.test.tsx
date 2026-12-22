@@ -33,12 +33,12 @@ const renderHandlers = () => {
     setPendingPermissionRequests: (next) => {
       pending = typeof next === 'function' ? next(pending) : next;
     },
-    streamTimerRef: { current: new Map() },
-    accumulatedStreamRef: { current: new Map() },
+    streamTimersRef: { current: new Map() },
+    accumulatedStreamsRef: { current: new Map() },
     lastSeqRef: { current: new Map() },
     statusCheckSentAtRef: { current: new Map() },
     requestLatestMessages: async () => {},
-    sessionStore: { appendRealtime: () => {} } as unknown as SessionStore,
+    sessionStore: { appendRealtime: () => {}, finalizeStreaming: () => {} } as unknown as SessionStore,
   }));
 
   const dispatch = (event: ServerEvent) => listener?.(event);

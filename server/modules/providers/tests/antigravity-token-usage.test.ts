@@ -20,6 +20,7 @@ test('an Antigravity session reports token usage as unsupported instead of a mis
       project_path: 'd:/code/project',
       jsonl_path: null,
       custom_name: null,
+      name_is_provisional: 0,
       model: null,
       effort: null,
       permission_mode: null,

@@ -238,6 +238,13 @@
       }
     }
   },
+  "keepAwake": {
+    "title": "智能体工作时保持运行 CloudCLI 的电脑唤醒",
+    "description": "在智能体工作期间（包括等待您回复或批准工具时），阻止运行 CloudCLI 的电脑自行进入睡眠，以免长时间运行被中断。合上笔记本电脑的盖子仍可能使其进入睡眠。",
+    "unsupported": "运行 CloudCLI 的电脑上不可用。在 Linux 上需要 systemd（systemd-inhibit）；不支持 WSL。",
+    "loadFailed": "无法加载此设置。",
+    "saveFailed": "无法保存此设置，请重试。"
+  },
   "appearanceSettings": {
     "darkMode": {
       "label": "深色模式",
@@ -305,6 +312,12 @@
       "section": "侧边栏",
       "label": "保持项目展开",
       "description": "可同时展开多个项目，刷新后仍保留展开状态。"
+    },
+    "chatFont": {
+      "section": "聊天",
+      "label": "消息字体",
+      "description": "本设备上已安装的字体，例如 \"Microsoft YaHei\"。可在逗号后添加备用字体。留空则使用默认字体。代码仍使用等宽字体。",
+      "placeholder": "默认"
     }
   },
   "mcpForm": {

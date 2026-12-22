@@ -31,7 +31,7 @@ import {
 import { taskmasterRoutes } from './modules/taskmaster/index.js';
 import { commandsRoutes } from './modules/commands/index.js';
 import { settingsRoutes } from './modules/settings/index.js';
-import { createSystemModule } from './modules/system/index.js';
+import { createSystemModule, keepAwakeService } from './modules/system/index.js';
 import { createAgentModule } from './modules/agent/index.js';
 import projectModuleRoutes from './modules/projects/projects.routes.js';
 import notificationRoutes from './modules/notifications/notifications.routes.js';
@@ -402,6 +402,10 @@ async function startServer() {
         // Initialize authentication database
         await initializeDatabase();
 
+        // Reads the saved "keep this computer awake while agents work" choice
+        // before any run can start.
+        keepAwakeService.initialize();
+
         // Configure Web Push (VAPID keys)
         configureWebPush();
 
@@ -467,6 +471,7 @@ async function startServer() {
         // log above plus its absence is the crash/kill discriminator.
         const shutdownRuntimeServices = async (signal: string) => {
             console.log(`${terminalTextStyles.info('[INFO]')} CloudCLI server shutting down (${signal}): pid=${process.pid} at ${new Date().toISOString()}`);
+            keepAwakeService.shutdown();
             try {
                 await browserUseService.stopAllSessions();
             } catch (err) {

@@ -5,6 +5,7 @@ import type { ServerEvent,MarkSessionBackgroundWork,MarkSessionIdle,MarkSessionP
 import { notifyBackgroundWorkRefused, notifyCodexWriterRefused, notifyRunSettled } from '@/modules/chat/utils/backgroundWorkRefusal';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
 import { playSessionNotification } from '@/shared/spokenSessionNames';
+import { noteServerTime, serverNowIso } from '@/shared/serverClock';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
 import { normalizedToChatMessages } from '@/modules/chat/hooks/useChatMessages';
 import { sideQuestionStore } from '@/modules/chat/hooks/useSideQuestions';
@@ -19,6 +20,15 @@ const hasActionablePermissionRequests = (requests: Array<{ toolName?: unknown }>
   return Array.isArray(requests) && requests.some((request) => isActionablePermissionRequest(request));
 };
 
+/**
+ * Frame kinds that end the assistant message a session is streaming. Each one
+ * lays down a row of its own, so whatever was streaming before it is a
+ * finished message: without this boundary every reply in a turn keeps growing
+ * into the single row parked at `__streaming_<sessionId>`, and a provider that
+ * never emits `stream_end` (Cursor) shows one merged bubble per turn.
+ */
+const MESSAGE_BOUNDARY_KINDS = new Set(['text', 'thinking', 'tool_use', 'tool_result']);
+
 type UseChatRealtimeHandlersArgs = {
   isActive: boolean;
   subscribe: (listener: (event: ServerEvent) => void) => () => void;
@@ -29,12 +39,18 @@ type UseChatRealtimeHandlersArgs = {
   pendingPermissionRequests: PendingPermissionRequest[];
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
   /**
-   * Pending stream flush per session. One shared timer meant a second session
-   * streaming at the same time found it already set and never flushed its own.
+   * Pending flush timer per session id. Keyed by session because the row each
+   * flush writes to is already per session: a single timer let a terminal
+   * frame on one session cancel another session's pending flush.
    */
-  streamTimerRef: MutableRefObject<Map<string, number>>;
-  /** Text streamed per session since that session's last `stream_end`. */
-  accumulatedStreamRef: MutableRefObject<Map<string, string>>;
+  streamTimersRef: MutableRefObject<Map<string, number>>;
+  /**
+   * Text streamed so far for the message each session is currently writing,
+   * keyed by session id. An entry exists exactly while that session has an
+   * open streamed row. A single accumulator flushed a background session's
+   * text into whichever session started the timer.
+   */
+  accumulatedStreamsRef: MutableRefObject<Map<string, string>>;
   /**
    * Highest live `seq` observed per session. Essential for reconnect catch-up:
    * `chat.subscribe` sends this value as `lastSeq` so the server replays only
@@ -89,8 +105,8 @@ export function useChatRealtimeHandlers({
   setTokenBudget,
   pendingPermissionRequests,
   setPendingPermissionRequests,
-  streamTimerRef,
-  accumulatedStreamRef,
+  streamTimersRef,
+  accumulatedStreamsRef,
   lastSeqRef,
   statusCheckSentAtRef,
   onSessionProcessing,
@@ -122,21 +138,32 @@ export function useChatRealtimeHandlers({
   }, [pendingPermissionRequests]);
 
   useEffect(() => {
-    // Cancels a session's pending flush and hands back the text it buffered.
-    const takeBufferedStream = (sessionId: string): string => {
-      clearTimeout(streamTimerRef.current.get(sessionId));
-      streamTimerRef.current.delete(sessionId);
-      const buffered = accumulatedStreamRef.current.get(sessionId) ?? '';
-      accumulatedStreamRef.current.delete(sessionId);
-      return buffered;
-    };
-
     // What a session that has finished responding is left with: the tasks it
     // launched that are still running, or nothing, which marks it idle. The
     // store's records are what the transcript's cards fold their live status
     // from, so this reads the same answer they draw.
     const reportRemainingBackgroundWork = (sid: string) => {
       onSessionBackground?.(sid, collectRunningBackgroundTasks(normalizedToChatMessages(sessionStore.getMessages(sid))));
+    };
+
+    /**
+     * Ends the message a session is streaming. Closing has to go through
+     * `finalizeStreaming`: it re-ids the row away from `__streaming_<sid>`, so
+     * the next message's first delta starts a fresh row instead of replacing
+     * the one just finished.
+     */
+    const closeStreamedMessage = (streamSessionId: string) => {
+      const pendingFlush = streamTimersRef.current.get(streamSessionId);
+      if (pendingFlush) {
+        clearTimeout(pendingFlush);
+        streamTimersRef.current.delete(streamSessionId);
+      }
+      const streamedText = accumulatedStreamsRef.current.get(streamSessionId);
+      if (streamedText) {
+        sessionStore.updateStreaming(streamSessionId, streamedText, provider);
+      }
+      accumulatedStreamsRef.current.delete(streamSessionId);
+      sessionStore.finalizeStreaming(streamSessionId);
     };
 
     const handleEvent = (msg: ServerEvent) => {
@@ -184,6 +211,10 @@ export function useChatRealtimeHandlers({
         }
 
         case 'chat_subscribed': {
+          // The server stamps this ack as it sends it, which makes it the
+          // measure of how far the browser's clock is from the server's.
+          noteServerTime(msg.timestamp);
+
           // Ack for chat.subscribe: authoritative processing state plus any
           // pending tool-permission prompts for the run.
           if (!sid) return;
@@ -275,7 +306,7 @@ export function useChatRealtimeHandlers({
                 id: `task_gone_${launch.toolId}`,
                 sessionId: sid,
                 provider,
-                timestamp: new Date().toISOString(),
+                timestamp: serverNowIso(),
                 taskId: msg.taskId,
                 toolUseId: launch.toolId,
                 status: 'stopped',
@@ -303,7 +334,7 @@ export function useChatRealtimeHandlers({
             sessionStore.appendRealtime(sid, {
               id: `protocol_error_${Date.now()}`,
               sessionId: sid,
-              timestamp: new Date().toISOString(),
+              timestamp: serverNowIso(),
               provider,
               kind: 'error',
               content: String(msg.error || 'Request failed'),
@@ -353,11 +384,14 @@ export function useChatRealtimeHandlers({
       if (msg.kind === 'stream_delta') {
         const text = (msg.content as string) || '';
         if (!text || !sid) return;
-        accumulatedStreamRef.current.set(sid, (accumulatedStreamRef.current.get(sid) ?? '') + text);
-        if (!streamTimerRef.current.has(sid)) {
-          streamTimerRef.current.set(sid, window.setTimeout(() => {
-            streamTimerRef.current.delete(sid);
-            sessionStore.updateStreaming(sid, accumulatedStreamRef.current.get(sid) ?? '', provider);
+        // The buffered row `updateStreaming` writes is per session, so the
+        // buffer feeding it is too — and it covers background sessions as
+        // well, which is why the raw delta frames are not appended on top.
+        accumulatedStreamsRef.current.set(sid, (accumulatedStreamsRef.current.get(sid) ?? '') + text);
+        if (!streamTimersRef.current.has(sid)) {
+          streamTimersRef.current.set(sid, window.setTimeout(() => {
+            streamTimersRef.current.delete(sid);
+            sessionStore.updateStreaming(sid, accumulatedStreamsRef.current.get(sid) ?? '', provider);
           }, 100));
         }
         return;
@@ -365,13 +399,22 @@ export function useChatRealtimeHandlers({
 
       if (msg.kind === 'stream_end') {
         if (sid) {
-          const buffered = takeBufferedStream(sid);
-          if (buffered) {
-            sessionStore.updateStreaming(sid, buffered, provider);
-          }
-          sessionStore.finalizeStreaming(sid);
+          closeStreamedMessage(sid);
         }
         return;
+      }
+
+      // --- Message boundary: the streamed row ends where a new row starts ---
+      // A subagent's rows are the exception. They go inside the card of the
+      // call that started it, and a background subagent keeps sending them
+      // while the main thread is mid-sentence, so they end nothing.
+      if (
+        sid
+        && accumulatedStreamsRef.current.has(sid)
+        && MESSAGE_BOUNDARY_KINDS.has(msg.kind)
+        && !msg.parentToolUseId
+      ) {
+        closeStreamedMessage(sid);
       }
 
       // --- All other messages: route to store ---
@@ -396,13 +439,9 @@ export function useChatRealtimeHandlers({
       // --- UI side effects for specific kinds ---
       switch (msg.kind) {
         case 'complete': {
-          // Flush any remaining streaming state
+          // Flush any remaining streaming state for the session that ended.
           if (sid) {
-            const buffered = takeBufferedStream(sid);
-            if (buffered) {
-              sessionStore.updateStreaming(sid, buffered, provider);
-              sessionStore.finalizeStreaming(sid);
-            }
+            closeStreamedMessage(sid);
             // The composer's record of what it sent can no longer be refused.
             notifyRunSettled(sid, typeof msg.clientSendId === 'string' ? msg.clientSendId : undefined);
           }
@@ -557,8 +596,8 @@ export function useChatRealtimeHandlers({
     setTokenBudget,
     pendingPermissionRequests,
     setPendingPermissionRequests,
-    streamTimerRef,
-    accumulatedStreamRef,
+    streamTimersRef,
+    accumulatedStreamsRef,
     lastSeqRef,
     statusCheckSentAtRef,
     onSessionProcessing,

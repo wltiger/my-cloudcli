@@ -1,5 +1,40 @@
 import { useEffect } from 'react';
 
+/**
+ * How long after a focus change the keyboard is read again. Focus moves before
+ * the keyboard has finished sliding, so the first reading is of a viewport that
+ * is still changing; the last delay outlasts the animation on iOS and Android.
+ */
+const KEYBOARD_SETTLE_DELAYS_MS = [250, 600];
+
+/** How often a lifted shell checks that there is still a keyboard under it. */
+const LIFTED_RECHECK_INTERVAL_MS = 500;
+
+/** Input types that take no typed text, so focusing them raises no keyboard. */
+const NON_TEXT_INPUT_TYPES = new Set([
+  'button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit',
+]);
+
+/**
+ * Whether the focused element can have a virtual keyboard under it. A frame
+ * counts, because what holds focus inside it cannot be seen from here.
+ */
+function canHoldKeyboard(element: Element | null): boolean {
+  // Focus inside a shadow tree is reported as its host.
+  let focused = element;
+  while (focused?.shadowRoot?.activeElement) {
+    focused = focused.shadowRoot.activeElement;
+  }
+  if (!focused) return false;
+
+  if (focused instanceof HTMLIFrameElement) return true;
+  if (focused instanceof HTMLTextAreaElement) return !focused.disabled;
+  if (focused instanceof HTMLInputElement) {
+    return !focused.disabled && !NON_TEXT_INPUT_TYPES.has(focused.type);
+  }
+  return focused instanceof HTMLElement && focused.isContentEditable;
+}
+
 /** Keeps the fixed workspace shell above the virtual keyboard in iOS Safari. */
 export function useVisualViewportKeyboardOffset() {
   useEffect(() => {
@@ -8,38 +43,64 @@ export function useVisualViewportKeyboardOffset() {
       return undefined;
     }
 
+    const settleTimers = new Set<number>();
+    let liftedRecheckTimer: number | null = null;
     // window.innerHeight and visualViewport.height aren't guaranteed to match
     // with the keyboard closed — on standalone iOS PWAs they can differ by a
-    // constant, non-keyboard amount (e.g. disagreement over whether the
-    // home-indicator area counts). Track the smallest delta ever observed as
+    // constant, non-keyboard amount. Track the smallest delta ever observed as
     // the "no keyboard" baseline and only report the amount beyond it, so that
-    // constant offset doesn't read as a permanent phantom keyboard height.
+    // constant offset isn't added to the keyboard height.
     let baseline = window.innerHeight - visualViewport.height;
-    let rafId: number | null = null;
 
     const updateKeyboardHeight = () => {
-      // Wait two frames before reading: the viewport meta's
-      // interactive-widget=resizes-content already shrinks window.innerHeight
-      // natively for the keyboard, but on standalone iOS PWAs it doesn't always
-      // settle in the same tick as this resize event. A same-tick read can catch
-      // window.innerHeight mid-transition and stack a second shift on top of the
-      // native one, so the container gets pushed up twice.
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          const delta = window.innerHeight - visualViewport.height;
-          baseline = Math.min(baseline, delta);
-          const keyboardHeight = Math.max(0, delta - baseline);
-          document.documentElement.style.setProperty('--keyboard-height', `${keyboardHeight}px`);
-        });
-      });
+      const delta = window.innerHeight - visualViewport.height;
+      baseline = Math.min(baseline, delta);
+      // Without a focused text field there is no keyboard, whatever the
+      // viewport last reported, so the shell is never left lifted over nothing.
+      const keyboardHeight = canHoldKeyboard(document.activeElement)
+        ? Math.max(0, delta - baseline)
+        : 0;
+      document.documentElement.style.setProperty('--keyboard-height', `${keyboardHeight}px`);
+
+      // iOS Safari does not always report the keyboard going away: sending a
+      // message hides it without a visualViewport resize, and a field that is
+      // disabled or removed while focused fires no focus event either. The
+      // viewport's values stay right when its events go missing, so a lifted
+      // shell reads them again until it is back down. Nothing runs while the
+      // keyboard is closed.
+      if (keyboardHeight > 0 && liftedRecheckTimer === null) {
+        liftedRecheckTimer = window.setInterval(updateKeyboardHeight, LIFTED_RECHECK_INTERVAL_MS);
+      } else if (keyboardHeight === 0 && liftedRecheckTimer !== null) {
+        window.clearInterval(liftedRecheckTimer);
+        liftedRecheckTimer = null;
+      }
+    };
+
+    const updateAfterFocusChange = () => {
+      updateKeyboardHeight();
+      settleTimers.forEach((timer) => window.clearTimeout(timer));
+      settleTimers.clear();
+      for (const delay of KEYBOARD_SETTLE_DELAYS_MS) {
+        const timer = window.setTimeout(() => {
+          settleTimers.delete(timer);
+          updateKeyboardHeight();
+        }, delay);
+        settleTimers.add(timer);
+      }
     };
 
     visualViewport.addEventListener('resize', updateKeyboardHeight);
+    document.addEventListener('focusin', updateAfterFocusChange);
+    document.addEventListener('focusout', updateAfterFocusChange);
+
     return () => {
       visualViewport.removeEventListener('resize', updateKeyboardHeight);
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      document.removeEventListener('focusin', updateAfterFocusChange);
+      document.removeEventListener('focusout', updateAfterFocusChange);
+      settleTimers.forEach((timer) => window.clearTimeout(timer));
+      if (liftedRecheckTimer !== null) {
+        window.clearInterval(liftedRecheckTimer);
+      }
     };
   }, []);
 }
