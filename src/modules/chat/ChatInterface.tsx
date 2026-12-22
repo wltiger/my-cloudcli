@@ -124,7 +124,6 @@ function ChatInterface({
       clearTimeout(pendingFlush);
     }
     streamTimersRef.current.clear();
-    accumulatedStreamsRef.current.clear();
   }, []);
 
   const {
