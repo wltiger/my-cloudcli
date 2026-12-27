@@ -185,9 +185,9 @@ test('Claude runtime environment overrides', async (t) => {
     assert.equal(call?.options.env.ANTHROPIC_API_KEY, 'sk-local-123');
   });
 
-  await t.test('"Default" runs the configured model without a same-named custom model\'s endpoint', async () => {
+  await t.test('"Default" runs the configured model without a same-named custom model\'s endpoint or prompt', async () => {
     const savedModel = process.env.ANTHROPIC_MODEL;
-    process.env.ANTHROPIC_MODEL = 'local-model';
+    process.env.ANTHROPIC_MODEL = 'prompt-model';
     try {
       await queryClaudeSDK(
         'hello',
@@ -201,9 +201,10 @@ test('Claude runtime environment overrides', async (t) => {
     }
 
     const call = calls.at(-1);
-    assert.equal(call?.options.model, 'local-model');
+    assert.equal(call?.options.model, 'prompt-model');
     assert.equal(call?.options.env.ANTHROPIC_BASE_URL, undefined);
     assert.equal(call?.options.env.ANTHROPIC_API_KEY, undefined);
+    assert.deepEqual(call?.options.systemPrompt, DEFAULT_SYSTEM_PROMPT);
   });
 
   await t.test('leaves a built-in model\'s environment unchanged (no regression)', async () => {
