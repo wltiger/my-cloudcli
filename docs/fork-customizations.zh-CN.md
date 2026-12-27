@@ -386,7 +386,7 @@ Anchor 规则是**第三条**具体规则，而且它跟同一个 provider 上�
 
 **v1.37.12 注记（2026-12-08）：** upstream 的 `ChatInterface.tsx` 里还留着它自己的 `handleForkFromMessage`，只要 upstream 改了它附近的几行，它就会被带进冲突（v1.37.12 在它下面加了 `boundScheduleSessionId` / `scheduledSessionId`）。删掉 upstream 的这个函数、继续用 `useSessionFork`；upstream 在旁边新加的东西照留。
 
-**v1.37.15 更新（2026-12-27）：** 官方 #2056 让它自己的 `handleForkFromMessage` 在派生失败时说明原因，这件事 `useSessionFork` 早就做了。这次照旧删掉官方的函数、保留 hook，但文案改用官方的：派生失败显示 `misc.forkFailed`，fork 自己的 `fork.failed` 从两个语种里删掉（`fork.renameFailed` 还在）。hook 读返回内容时也和官方一样用 `.json().catch(() => null)`，返回的不是 JSON 时显示 HTTP 状态码。官方的 `forkFromMessageFailure.test.tsx` 直接测这个 hook，只在 mock 里补了 `useBackgroundWorkSessionIds` 和 `seedSessionSelection`。`sessions.service.ts` 里的 `buildCloudCliSessionName` 用官方的（#2083，在四个词之外再加宽度上限），只有兜底名读 `UNTITLED_SESSION_NAME`。
+**v1.37.15 更新（2026-12-27）：** 官方 #2056 让它自己的 `handleForkFromMessage` 在派生失败时说明原因，这件事 `useSessionFork` 早就做了。这次照旧删掉官方的函数、保留 hook，但文案改用官方的：派生失败显示 `misc.forkFailed`，fork 自己的 `fork.failed` 从两个语种里删掉（`fork.renameFailed` 还在）。hook 读返回内容时也和官方一样用 `.json().catch(() => null)`，返回的不是 JSON 时显示 HTTP 状态码。官方的 `forkFromMessageFailure.test.tsx` 直接测这个 hook：mock 里补了 `useBackgroundWorkSessionIds` 和 `seedSessionSelection`，文件末尾加了一条返回内容不是 JSON 的用例。`sessions.service.ts` 里的 `buildCloudCliSessionName` 用官方的（#2083，在四个词之外再加宽度上限），只有兜底名读 `UNTITLED_SESSION_NAME`。
 
 ## 24. Windows 下把大小写不同的重复项目路径合并到一起
 

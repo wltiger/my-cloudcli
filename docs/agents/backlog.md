@@ -131,3 +131,9 @@
   - agy 的 `ask_question` 在 CloudCLI 里被自动跳过,改成可点选回答的卡片
     - 期望:agy 提问时 CloudCLI 显示和其他 provider 一样的提问面板;用户提交后,答案拼成一条普通消息发给 agy,作为下一轮
     - 现状:CloudCLI 用 headless `agy -p` 跑,`ask_question` 一调用就记成 `User Skipped`(`server/modules/providers/tests/fixtures/antigravity-tool-mapping.json` 里创建和完成在同一秒),界面上只看到已跳过的问答卡片。`use-auq` skill 已要求 agent 在答案被跳过时把问题写进正文并结束这一轮,所以卡片的答案可以作为下一条消息接上。2026-12-21 定为单独做
+- 2026-12-28 【bug】自定义模型被公司限制隐藏后,会话改发到默认订阅
+  - 停在被隐藏的自定义模型上的会话再发消息或旁问,请求没发往它自己的 Base URL
+    - 复现:加一个自带 Base URL、名字像 Claude 模型的自定义模型(如 `claude-opus-4-6`),用它开会话;再在 Claude 设置里配 `availableModels` 把它排除,回到该会话发消息(只读代码得出,没实跑)
+    - 现象:模型目录里查不到它,请求带着自定义模型名和默认凭据发往默认地址(一般是登录的订阅),替换的系统提示词和声明窗口也丢,界面没有提示
+    - 期望:不悄悄发往默认地址
+    - 现状:v1.37.15 的模型限制(#2026)引入,三个审查模型都评为「中」;现有 13 个自定义模型的名字都不会被隐藏,本机也没配限制,目前碰不到。说明在 `fork-customizations.md` 条目 25。CLI 收到被禁模型名后怎么处理未测
