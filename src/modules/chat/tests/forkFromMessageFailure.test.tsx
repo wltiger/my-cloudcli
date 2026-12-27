@@ -143,3 +143,18 @@ test('a fork that works opens the copy and adds nothing to this transcript', asy
   assert.deepEqual(opened, ['session-fork']);
   assert.equal(harness.addMessage.mock.calls.length, 0);
 });
+
+test('a refusal whose body is not JSON shows the HTTP status, not a parse error', async () => {
+  harness.forkSession.mockResolvedValue({
+    ...respond(502, null),
+    json: async () => { throw new SyntaxError('Unexpected token < in JSON'); },
+  });
+
+  await forkFromMessage();
+
+  assert.equal(harness.addMessage.mock.calls.length, 1);
+  assert.equal(
+    (harness.addMessage.mock.calls[0][0] as ChatMessage).content,
+    'Could not fork from this message: HTTP 502',
+  );
+});
