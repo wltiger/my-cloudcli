@@ -95,7 +95,7 @@ export function useSessionFork({
             upToAnchorId: transcriptAnchorId || anchor,
           })
         : await api.forkSessionAtAnchor(sourceSessionId, anchor, '');
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
       const forkedSessionId = payload?.data?.sessionId;
       if (!response.ok || typeof forkedSessionId !== 'string') {
         throw new Error(readErrorMessage(payload) || `HTTP ${response.status}`);

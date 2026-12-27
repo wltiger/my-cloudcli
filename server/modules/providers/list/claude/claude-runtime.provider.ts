@@ -55,6 +55,7 @@ import {
   resolveContextWindowTotal
 } from '@/modules/providers/services/claude-context-window.js';
 import { resolveClaudeCodeExecutablePath } from '@/shared/claude-cli-path.js';
+import { readClaudeConfiguredModel } from '@/modules/providers/list/claude/claude-configured-model.provider.js';
 import { askClaudeSideQuestion } from '@/modules/providers/list/claude/claude-side-question.provider.js';
 import {
   createNotificationEvent,
@@ -513,16 +514,24 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
 
   sdkOptions.disallowedTools = settings.disallowedTools || [];
 
-  sdkOptions.model = options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT;
+  // "Default" in the picker means the CLI's own default, and that is the model
+  // the user configured for it when there is one. Passing the alias itself
+  // would override that model with the account's default.
+  const selectedModel = options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT;
+  sdkOptions.model = selectedModel === CLAUDE_PREDEFINED_MODELS.DEFAULT && options.configuredModel
+    ? options.configuredModel
+    : selectedModel;
   const modelsDefinition = options.effortModels || CLAUDE_PREDEFINED_MODELS;
 
-  applyClaudeEffort(sdkOptions, resolveClaudeEffort(sdkOptions.model, effort, modelsDefinition));
+  // The effort levels are the picked option's: a configured model is not in the
+  // catalog. The custom model lookups below go by the picked option too.
+  applyClaudeEffort(sdkOptions, resolveClaudeEffort(selectedModel, effort, modelsDefinition));
 
   // A Claude custom model with its own Base URL/API Key routes this call to
   // that endpoint instead of the logged-in subscription, and one that declares
   // its own context window tells the spawned process the real size. See
   // fork-customizations.md.
-  const customModelEnv = resolveClaudeCustomModelEnv(sdkOptions.model, modelsDefinition);
+  const customModelEnv = resolveClaudeCustomModelEnv(selectedModel, modelsDefinition);
   if (customModelEnv) {
     Object.assign(sdkOptions.env, customModelEnv);
   }
@@ -533,7 +542,7 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   };
   // A custom model may replace that prompt with an agent's or its own text.
   // See fork-customizations.md.
-  applyClaudeSystemPromptSource(sdkOptions, sdkOptions.model, modelsDefinition);
+  applyClaudeSystemPromptSource(sdkOptions, selectedModel, modelsDefinition);
 
   sdkOptions.settingSources = ['project', 'user', 'local'];
 
@@ -1456,6 +1465,7 @@ async function queryClaudeSDK(
       ...options,
       providerSessionId,
       model: resolvedModel || options.model,
+      configuredModel: await readClaudeConfiguredModel(options.cwd),
       effortModels,
     });
     // Fails the turn here, before anything is registered or sent, when the
@@ -1465,7 +1475,7 @@ async function queryClaudeSDK(
     // The window this turn's model declares, resolved once: it is both the
     // total every budget this run publishes reports, and the value the turn's
     // own `result` is checked against.
-    const declaredContextWindow = readDeclaredContextWindow(sdkOptions.model, effortModels);
+    const declaredContextWindow = readDeclaredContextWindow(resolvedModel || options.model, effortModels);
 
     /**
      * Says once per session when Claude Code disagrees with the declaration.

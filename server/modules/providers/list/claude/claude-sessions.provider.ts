@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import readline from 'node:readline';
 
 import { forkSession as forkClaudeSession, getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
 
@@ -22,12 +21,13 @@ import type {
   WorkflowInfo,
 } from '@/shared/types.js';
 import { parseFilesInputTag } from '@/shared/image-attachments.js';
-import { prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
+import { omitEncodedData, prepareTranscriptMessages, truncateNestedOutput } from '@/shared/message-unification.js';
 import {
   createNormalizedMessage,
   generateMessageId,
   isClaudeNonTurnMessageRow,
   isPlaceholderProviderModel,
+  readNewlineDelimitedLines,
   readObjectRecord,
   sliceTailPage,
   stripAnsiSequences,
@@ -118,13 +118,7 @@ async function readClaudeSubagentTranscript(filePath: string): Promise<ClaudeSub
   const toolsById = new Map<string, SubagentActivity>();
 
   try {
-    const fileStream = fs.createReadStream(filePath);
-    const rl = readline.createInterface({
-      input: fileStream,
-      crlfDelay: Infinity,
-    });
-
-    for await (const line of rl) {
+    for await (const line of readNewlineDelimitedLines(fs.createReadStream(filePath))) {
       if (!line.trim()) {
         continue;
       }
@@ -331,6 +325,18 @@ async function readWorkflowJournal(transcriptDir: string): Promise<WorkflowAgent
  */
 type ClaudeBackgroundLaunch = 'agent' | 'workflow' | 'bash';
 
+/**
+ * A tool result's content as the text the transcript shows.
+ *
+ * A screenshot comes back as an `image` part holding base64, or as a `data:`
+ * URL in a plain string. Either is replaced by a note of its size first, so
+ * the image data never becomes text. Parts are kept as JSON, as before.
+ */
+function readToolResultText(content: unknown): string {
+  const cleaned = omitEncodedData(content);
+  return typeof cleaned === 'string' ? cleaned : JSON.stringify(cleaned);
+}
+
 function readBackgroundLaunch(toolUseResult: unknown): ClaudeBackgroundLaunch | null {
   const result = readObjectRecord(toolUseResult);
   if (!result) {
@@ -486,10 +492,7 @@ function replaceLaunchToolResultContent(message: AnyRecord, replacement: string)
  */
 async function readTranscriptRows(jsonlPath: string, providerSessionId: string): Promise<AnyRecord[]> {
   const rows: AnyRecord[] = [];
-  const fileStream = fs.createReadStream(jsonlPath);
-  const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
-
-  for await (const line of rl) {
+  for await (const line of readNewlineDelimitedLines(fs.createReadStream(jsonlPath))) {
     if (!line.trim()) {
       continue;
     }
@@ -1448,7 +1451,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
               provider: PROVIDER,
               kind: 'tool_result',
               toolId: part.tool_use_id,
-              content: typeof part.content === 'string' ? part.content : JSON.stringify(part.content),
+              content: readToolResultText(part.content),
               isError: Boolean(part.is_error),
               // `toolUseResult` on disk, `tool_use_result` on the live SDK
               // stream. Reading only the transcript key meant a live agent
@@ -1908,9 +1911,7 @@ export class ClaudeSessionsProvider implements IProviderSessions {
         }
 
         msg.toolResult = {
-          content: typeof toolResult.content === 'string'
-            ? toolResult.content
-            : JSON.stringify(toolResult.content),
+          content: readToolResultText(toolResult.content),
           isError: toolResult.isError,
           toolUseResult: toolResult.toolUseResult,
         };

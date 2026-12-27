@@ -104,6 +104,7 @@
           "src/shared/chatSpacing.ts",
           "src/shared/chatTypography.ts",
           "src/shared/syntaxHighlighter.ts",
+          "src/shared/latexDelimiters.ts",
           "src/shared/spokenSessionNames.ts",
           "src/shared/serverClock.ts"
         ],

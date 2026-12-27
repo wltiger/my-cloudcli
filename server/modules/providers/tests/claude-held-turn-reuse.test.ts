@@ -199,10 +199,16 @@ function startRun(appSessionId: string, connection: FakeConnection) {
 
 async function withIsolatedDatabase(runTest: () => Promise<void>): Promise<void> {
   const previousDatabasePath = process.env.DATABASE_PATH;
+  const previousConfigDirectory = process.env.CLAUDE_CONFIG_DIR;
+  const previousModel = process.env.ANTHROPIC_MODEL;
   const tempDirectory = await mkdtemp(path.join(tmpdir(), 'claude-held-turn-'));
 
   closeConnection();
   process.env.DATABASE_PATH = path.join(tempDirectory, 'auth.db');
+  // "Default" runs the model in the developer's own Claude settings. With "opus"
+  // set there, a switch from Default to opus changes nothing.
+  process.env.CLAUDE_CONFIG_DIR = tempDirectory;
+  delete process.env.ANTHROPIC_MODEL;
   await initializeDatabase();
 
   try {
@@ -215,6 +221,14 @@ async function withIsolatedDatabase(runTest: () => Promise<void>): Promise<void>
       delete process.env.DATABASE_PATH;
     } else {
       process.env.DATABASE_PATH = previousDatabasePath;
+    }
+    if (previousConfigDirectory === undefined) {
+      delete process.env.CLAUDE_CONFIG_DIR;
+    } else {
+      process.env.CLAUDE_CONFIG_DIR = previousConfigDirectory;
+    }
+    if (previousModel !== undefined) {
+      process.env.ANTHROPIC_MODEL = previousModel;
     }
     await rm(tempDirectory, { recursive: true, force: true });
   }

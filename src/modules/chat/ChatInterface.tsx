@@ -261,7 +261,7 @@ function ChatInterface({
   const handleForkFailed = useCallback(({ kind, message }: { kind: 'fork' | 'rename'; message: string }) => {
     addMessage({
       type: 'error',
-      content: t(kind === 'rename' ? 'fork.renameFailed' : 'fork.failed', { message }),
+      content: t(kind === 'rename' ? 'fork.renameFailed' : 'misc.forkFailed', { message }),
       timestamp: new Date(),
     });
   }, [addMessage, t]);
