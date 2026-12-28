@@ -4,6 +4,7 @@ import path from 'path';
 // cross-spawn: drop-in spawn with Windows .cmd/PATHEXT resolution.
 import spawn from 'cross-spawn';
 
+import { HOST_PROBE_NODE_ARGS } from './plugin-host-probe.service.js';
 import { scanPlugins, getPluginsConfig, getPluginDir } from './plugin-registry.service.js';
 
 // Map<pluginName, { process, port }>
@@ -65,7 +66,7 @@ export function startPluginServer(name, pluginDir, serverEntry) {
 
     const serverPath = path.join(pluginDir, serverEntry);
 
-    const pluginProcess = spawn('node', [serverPath], {
+    const pluginProcess = spawn('node', [...HOST_PROBE_NODE_ARGS, serverPath], {
       cwd: pluginDir,
       env: buildPluginEnv(name),
       stdio: ['ignore', 'pipe', 'pipe'],
