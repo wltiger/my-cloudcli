@@ -832,4 +832,4 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 
 **和官方的差异。** 打开 `web-terminal` 插件时，页面注册一份自带的 `Cascadia Mono`（210 KB，字重 200–700）。它就是插件列表里的第一个名字，所以手机和桌面用同一个字体文件，插件本身不用改。挂载要等字体就绪，因为 xterm 只量一次字宽。每个页面只试一次：超过 3 秒或出错，终端就用设备自己的字体打开，之后才到的字体不再使用。中文仍用各系统自己的字体。内置的 Shell 标签页有自己的列表（`Menlo, Monaco, …`），不受影响。
 
-**同步官方时怎么办。** 保留 `PluginTabContent.tsx` 里的这两行；`await` 必须在 `mod.mount` 之前。插件仓库里还没合并的 PR #26（cloudcli-plugin-terminal）把等宽字体挪到了前面：它发布后，没有这一条间距也是对的，但它的列表以 `ui-monospace, "SF Mono", Menlo` 开头，iPhone 上最先匹配到的就不再是这个字体，两边又会不一样。到时再决定这样够不够好、要不要退役这一条。
+**同步官方时怎么办。** 保留 `PluginTabContent.tsx` 里的这三行；`await` 必须在 `mod.mount` 之前。插件仓库里还没合并的 PR #26（cloudcli-plugin-terminal）把等宽字体挪到了前面：它发布后，没有这一条间距也是对的，但它的列表以 `ui-monospace, "SF Mono", Menlo` 开头，iPhone 上最先匹配到的就不再是这个字体，两边又会不一样。到时再决定这样够不够好、要不要退役这一条。
