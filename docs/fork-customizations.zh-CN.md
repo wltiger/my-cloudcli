@@ -823,3 +823,13 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 **和官方的差异。** hook 记住见过的最小 `innerHeight - visualViewport.height`，当作「没键盘」的基线，只把超出的部分报成键盘高度。官方 #2008（v1.37.14）重写了这个 hook：没有获得焦点的输入框就算 0，焦点变化后等键盘停稳再读，外壳抬起时定时复查直到落回。这已经去掉了静止时的空白；但打字时那个固定值还会叠到键盘高度上，所以基线仍然有用。fork 原来的「等 2 帧再读」在 v1.37.14 去掉了，官方的延时复查能盖住动画中途读数的问题。重写后还没在真机上验过。
 
 **同步官方时怎么办。** 取官方的 hook，再补回三行：初始化时 `let baseline = window.innerHeight - visualViewport.height`，更新时 `baseline = Math.min(baseline, delta)`，再用 `delta - baseline` 代替原来的直接差值。如果官方自己开始扣静止偏移，就退役这一条。
+
+## 49. terminal 插件在每台设备上用同一个字体
+
+**涉及文件。** *fork 自有：* `src/modules/plugins/terminalFont.ts`、`src/modules/plugins/fonts/`（微软 v2407.24 发布包里的 `CascadiaMono.woff2`，未修改，附 OFL 许可证）、测试 `src/modules/plugins/tests/terminalFont.test.ts`。*官方的文件（小的附加改动）：* `src/modules/plugins/PluginTabContent.tsx`——一行 import，加载开始时的 `const terminalFont = loadTerminalFont(pluginName)`，以及挂载插件前的 `await terminalFont`。
+
+**为什么改。** 官方 terminal 插件的默认字体列表把中文字体排在 `Menlo` 前面。iPhone 没有列表开头的那些等宽字体（`Cascadia Mono`、`Consolas` 等），所有字母都落到不等宽的 `PingFang SC` 上，间距又宽又乱。Windows 有 `Cascadia Mono`，所以显示正常。
+
+**和官方的差异。** 打开 `web-terminal` 插件时，页面注册一份自带的 `Cascadia Mono`（210 KB，字重 200–700）。它就是插件列表里的第一个名字，所以手机和桌面用同一个字体文件，插件本身不用改。挂载要等字体就绪，因为 xterm 只量一次字宽。每个页面只试一次：超过 3 秒或出错，终端就用设备自己的字体打开，之后才到的字体不再使用。中文仍用各系统自己的字体。内置的 Shell 标签页有自己的列表（`Menlo, Monaco, …`），不受影响。
+
+**同步官方时怎么办。** 保留 `PluginTabContent.tsx` 里的这两行；`await` 必须在 `mod.mount` 之前。插件仓库里还没合并的 PR #26（cloudcli-plugin-terminal）把等宽字体挪到了前面：它发布后，没有这一条间距也是对的，但它的列表以 `ui-monospace, "SF Mono", Menlo` 开头，iPhone 上最先匹配到的就不再是这个字体，两边又会不一样。到时再决定这样够不够好、要不要退役这一条。

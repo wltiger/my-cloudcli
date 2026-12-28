@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@/shared/context/ThemeContext';
 import { api } from '@/shared/api';
 import { usePlugins } from '@/modules/plugins/context/PluginsContext';
+import { loadTerminalFont } from '@/modules/plugins/terminalFont';
 import { usePluginProjectActions, usePluginSessionActions } from '@/modules/plugins/usePluginProjectActions';
 import type { Project, ProjectSession } from '@/shared/types';
 
@@ -93,6 +94,7 @@ export default function PluginTabContent({
 
     (async () => {
       try {
+        const terminalFont = loadTerminalFont(pluginName);
         // Fetch the plugin JS with auth headers (Cloudflare Worker requires auth on all routes).
         // Then import it via a Blob URL so the browser never makes an unauthenticated request.
         const res = await api.plugins.asset(pluginName, entryFile);
@@ -102,6 +104,7 @@ export default function PluginTabContent({
         const blobUrl = URL.createObjectURL(blob);
         // @vite-ignore
         const mod = await import(/* @vite-ignore */ blobUrl).finally(() => URL.revokeObjectURL(blobUrl));
+        await terminalFont;
         if (!active || !containerRef.current) return;
 
         moduleRef.current = mod;
