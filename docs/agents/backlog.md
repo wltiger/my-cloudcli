@@ -89,7 +89,7 @@
     - 复现:插件后端返回非 2xx(如 Codex Usage 插件在 Windows 上启动 codex 失败时返回 502)
     - 现象:插件页面只显示 "RPC error 502";插件响应体里其实写了原因(`{"error":"Unable to start Codex CLI: spawn codex ENOENT"}`),被丢掉了
     - 期望:插件页面能看到插件返回的错误原因
-    - 现状:丢弃发生在 `src/modules/plugins/PluginTabContent.tsx:114` 和 `src/modules/plugins/tool-renderers/PluginToolRenderer.tsx:80`(上游文件);2026-12-05 决定当时不改,先记在这里
+    - 现状:丢弃发生在 `src/modules/plugins/PluginTabContent.tsx:134` 和 `src/modules/plugins/tool-renderers/PluginToolRenderer.tsx:96`(上游文件);2026-12-05 决定当时不改,先记在这里
   - 插件按路径归档 / 删除项目,在 Windows 上可能找不到项目
     - 复现:Windows 上插件调用 host 的 `archiveProject('D:\\code\\foo')` 或 `deleteProject('D:/code/foo')`,路径大小写或斜杠方向跟项目列表里的不同
     - 现象:返回 `No project at ...`。upstream #1880 新加的 `usePluginProjectActions.ts` 只去掉末尾斜杠后精确比较;fork #24 在 Windows 上把项目路径统一成小写
