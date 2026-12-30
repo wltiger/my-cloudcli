@@ -6,7 +6,7 @@ import { cn } from '@/shared/utils';
 import type { FileTreeNode as FileTreeNodeType, FileTreeViewMode } from '@/shared/types';
 import { Input } from '@/shared/ui';
 import FileContextMenu, { type FileContextMenuTrigger } from '@/modules/file-tree/FileContextMenu';
-import IncrementalRows from '@/modules/file-tree/IncrementalRows';
+import WindowedRows from '@/modules/file-tree/WindowedRows';
 
 type FileTreeNodeProps = {
   item: FileTreeNodeType;
@@ -307,7 +307,7 @@ export default function FileTreeNode({
             style={{ left: `${level * 16 + 14}px` }}
             aria-hidden="true"
           />
-          <IncrementalRows items={item.children ?? []} renderRow={(child) => (
+          <WindowedRows items={item.children ?? []} renderRow={(child) => (
             <FileTreeNode
               key={child.path}
               item={child}

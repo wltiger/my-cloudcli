@@ -21,12 +21,14 @@ import { FORBIDDEN_WORKSPACE_PATHS, normalizeProjectPath } from '@/shared/utils.
 const MAXIMUM_INDEXED_ENTRIES = 200_000;
 const MAXIMUM_INDEXING_MS = 60_000;
 /** How long an unused index stays in memory. */
-const INDEX_KEPT_MS = 5 * 60_000;
+const INDEX_KEPT_MS = 30 * 60_000;
 /** An index is reused for this long, or for longer when it was slow to build. */
 const MINIMUM_INDEX_FRESH_MS = 1_000;
 const INDEX_FRESH_BUILD_TIMES = 5;
-/** How long a request waits for a running walk before answering from what is known. */
+/** How long a request waits for a project's first walk before answering from what is known. */
 const DEFAULT_INDEX_WAIT_MS = 2_000;
+/** The same while the entries of an earlier walk can answer: long enough for a small project. */
+const REBUILD_WAIT_MS = 150;
 
 const DIRECTORY_READ_BATCH = 32;
 const METADATA_READ_BATCH = 64;
@@ -268,7 +270,7 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
     if (building) {
       let waitTimer: ReturnType<typeof setTimeout> | undefined;
       const waited = new Promise<void>((resolve) => {
-        waitTimer = setTimeout(resolve, indexWaitMs);
+        waitTimer = setTimeout(resolve, slot.finished ? Math.min(REBUILD_WAIT_MS, indexWaitMs) : indexWaitMs);
       });
       await Promise.race([building.done, waited]);
       clearTimeout(waitTimer);

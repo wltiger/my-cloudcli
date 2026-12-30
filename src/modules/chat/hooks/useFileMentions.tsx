@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Dispatch, KeyboardEvent, RefObject, SetStateAction } from 'react';
 
+import { api } from '@/shared/api';
 import { escapeRegExp } from '@/modules/chat/utils/chatFormatting';
 import { useProjectFileSearch } from '@/shared/hooks/useProjectFileSearch';
 import type { Project } from '@/shared/types';
@@ -29,6 +30,14 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
   const [selectedFileIndex, setSelectedFileIndex] = useState(-1);
   const [cursorPosition, setCursorPosition] = useState(0);
   const [atSymbolPosition, setAtSymbolPosition] = useState(-1);
+
+  // Has the server read a newly opened project ahead of the first `@`, which
+  // would otherwise wait a second or two in a very large one.
+  useEffect(() => {
+    if (projectId) {
+      api.searchFiles(projectId, { query: '', match: 'path', limit: 1 }).catch(() => undefined);
+    }
+  }, [projectId]);
 
   // Searched on the server for every change of the query: a project can hold far
   // more files than the browser should load. Closing the dropdown drops the

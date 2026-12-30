@@ -13,9 +13,14 @@ import type { Project } from '@/shared/types';
  */
 
 const searchFiles = vi.fn();
+const warmUp = vi.fn(async () => ({ ok: true }));
 
 vi.mock('@/shared/api', () => ({
-  api: { searchFiles: (...args: unknown[]) => searchFiles(...args) },
+  api: {
+    searchFiles: (...args: unknown[]) => (
+      (args[1] as { limit: number }).limit === 1 ? warmUp() : searchFiles(...args)
+    ),
+  },
 }));
 
 const { useFileMentions } = await import('@/modules/chat/hooks/useFileMentions');
@@ -46,6 +51,11 @@ const deferredResponse = () => {
 const keyEvent = (key: string) =>
   ({ key, preventDefault: () => {} }) as unknown as KeyboardEvent<HTMLTextAreaElement>;
 
+const resetSearch = () => {
+  searchFiles.mockReset();
+  warmUp.mockClear();
+};
+
 const requestedQueries = () => searchFiles.mock.calls.map(([, search]) => (search as { query: string }).query);
 
 const renderMentions = () => {
@@ -70,19 +80,20 @@ const renderMentions = () => {
   return { ...hook, type, shownPaths, setInput };
 };
 
-test('nothing is requested until `@` is typed, then each query is searched on the server', async () => {
-  searchFiles.mockReset();
+test('each query after `@` is searched on the server', async () => {
+  resetSearch();
   searchFiles.mockResolvedValueOnce(searchResponse(['a.txt', 'src/b.txt']));
   searchFiles.mockResolvedValue(searchResponse(['src/uploaded.txt']));
 
   const { type, shownPaths, result, setInput } = renderMentions();
-  assert.equal(searchFiles.mock.calls.length, 0);
 
   type('@');
   await waitFor(() => assert.deepEqual(shownPaths(), ['a.txt', 'src/b.txt']));
   type('@upl');
   await waitFor(() => assert.deepEqual(shownPaths(), ['src/uploaded.txt']));
   assert.deepEqual(requestedQueries(), ['', 'upl']);
+  // Opening the project had the server read it already.
+  assert.equal(warmUp.mock.calls.length, 1);
 
   act(() => {
     result.current.handleFileMentionsKeyDown(keyEvent('Enter'));
@@ -91,7 +102,7 @@ test('nothing is requested until `@` is typed, then each query is searched on th
 });
 
 test('while a reply is on its way, only files that match what was typed stay offered', async () => {
-  searchFiles.mockReset();
+  resetSearch();
   searchFiles.mockResolvedValueOnce(searchResponse(['a.txt', 'b.txt']));
   const pending = deferredResponse();
   searchFiles.mockReturnValueOnce(pending.promise);
@@ -110,7 +121,7 @@ test('while a reply is on its way, only files that match what was typed stay off
 });
 
 test('an older reply that lands after a newer one cannot overwrite it', async () => {
-  searchFiles.mockReset();
+  resetSearch();
   const older = deferredResponse();
   const newer = deferredResponse();
   searchFiles.mockReturnValueOnce(older.promise);
@@ -136,7 +147,7 @@ test('an older reply that lands after a newer one cannot overwrite it', async ()
 });
 
 test('a reply that lands after Escape neither re-opens the dropdown nor takes the next Enter', async () => {
-  searchFiles.mockReset();
+  resetSearch();
   const pending = deferredResponse();
   searchFiles.mockReturnValueOnce(pending.promise);
   searchFiles.mockResolvedValue(searchResponse(['new.txt']));
@@ -168,7 +179,7 @@ test('a reply that lands after Escape neither re-opens the dropdown nor takes th
 });
 
 test('the highlight is dropped when a new reply changes the rows, and kept when it does not', async () => {
-  searchFiles.mockReset();
+  resetSearch();
   searchFiles.mockResolvedValueOnce(searchResponse(['a.txt', 'b.txt'], 'indexing'));
   const same = deferredResponse();
   searchFiles.mockReturnValueOnce(same.promise);

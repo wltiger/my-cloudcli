@@ -17,7 +17,23 @@ let searchResult: FileSearchResult;
 const listDirectory = vi.fn();
 const searchFiles = vi.fn();
 const deleteFile = vi.fn();
-let intersect: () => void = () => undefined;
+
+/** The observers of the drawn page, so a test can say which part is in view. */
+class FakeIntersectionObserver {
+  static all: FakeIntersectionObserver[] = [];
+
+  constructor(private readonly callback: (entries: unknown[]) => void) {
+    FakeIntersectionObserver.all.push(this);
+  }
+
+  observe() {}
+
+  disconnect() {}
+
+  report(isIntersecting: boolean, height: number) {
+    this.callback([{ isIntersecting, boundingClientRect: { height } }]);
+  }
+}
 
 vi.mock('@/shared/api', () => ({ api: { listDirectory, searchFiles, deleteFile } }));
 
@@ -42,15 +58,8 @@ beforeEach(() => {
   ));
   searchFiles.mockReset().mockImplementation(async () => ok(searchResult));
   deleteFile.mockReset().mockImplementation(async () => ok({}));
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
-      intersect = () => callback([{ isIntersecting: true }]);
-    }
-
-    observe() {}
-
-    disconnect() {}
-  });
+  FakeIntersectionObserver.all = [];
+  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
 });
 
 afterEach(() => {
@@ -148,16 +157,27 @@ test('another project never reads the folders left open in the last one', async 
   assert.deepEqual(listDirectory.mock.calls.map(([projectId, path]) => [projectId, path]), [['p2', '']]);
 });
 
-test('a folder with thousands of files is drawn in steps down to the last one', async () => {
-  directories[''] = Array.from({ length: 450 }, (_, index) => file(`file-${index}.txt`));
+test('a long folder draws only the rows near the visible area, and keeps the height of the rest', async () => {
+  directories[''] = Array.from({ length: 250 }, (_, index) => file(`file-${index}.txt`));
   render(<FileTree selectedProject={project()} />);
-  await screen.findByText('file-0.txt');
-  assert.ok(!screen.queryByText('file-200.txt'));
+  const firstRow = await screen.findByText('file-0.txt');
+  const [top, , bottom] = FakeIntersectionObserver.all;
+  assert.equal(FakeIntersectionObserver.all.length, 3);
+  assert.ok(!screen.queryByText('file-249.txt'));
 
-  act(() => intersect());
-  assert.ok(screen.getByText('file-399.txt'));
-  act(() => intersect());
-  assert.ok(screen.getByText('file-449.txt'));
+  // Scrolled to the end: the last rows appear, the first make way for a box as high as they were.
+  const topBox = firstRow.closest('.select-none')!.parentElement!;
+  act(() => {
+    bottom.report(true, 1_350);
+    top.report(false, 2_640);
+  });
+  assert.ok(screen.getByText('file-249.txt'));
+  assert.ok(!screen.queryByText('file-0.txt'));
+  assert.equal(topBox.style.height, '2640px');
+
+  // Hiding the tab reports no height; what was drawn stays.
+  act(() => bottom.report(false, 0));
+  assert.ok(screen.getByText('file-249.txt'));
 });
 
 test('a search shows matches under their folders, and clearing it brings the project back', async () => {

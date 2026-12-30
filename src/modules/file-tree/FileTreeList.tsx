@@ -2,7 +2,7 @@ import type { DragEvent, ReactNode, RefObject } from 'react';
 
 import type { FileTreeNode as FileTreeNodeType, FileTreeViewMode } from '@/shared/types';
 import FileTreeNode from '@/modules/file-tree/FileTreeNode';
-import IncrementalRows from '@/modules/file-tree/IncrementalRows';
+import WindowedRows from '@/modules/file-tree/WindowedRows';
 
 type FileTreeListProps = {
   items: FileTreeNodeType[];
@@ -64,7 +64,7 @@ export default function FileTreeList({
 }: FileTreeListProps) {
   return (
     <div>
-      <IncrementalRows items={items} renderRow={(item) => (
+      <WindowedRows items={items} renderRow={(item) => (
         <FileTreeNode
           key={item.path}
           item={item}
