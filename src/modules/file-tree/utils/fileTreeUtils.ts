@@ -13,23 +13,6 @@ const IMAGE_FILE_EXTENSIONS = new Set([
   'bmp',
 ]);
 
-export function filterFileTree(items: FileTreeNode[], query: string): FileTreeNode[] {
-  return items.reduce<FileTreeNode[]>((filteredItems, item) => {
-    const matchesName = item.name.toLowerCase().includes(query);
-    const filteredChildren =
-      item.type === 'directory' && item.children ? filterFileTree(item.children, query) : [];
-
-    if (matchesName || filteredChildren.length > 0) {
-      filteredItems.push({
-        ...item,
-        children: filteredChildren,
-      });
-    }
-
-    return filteredItems;
-  }, []);
-}
-
 // During search we auto-expand every directory present in the filtered subtree.
 export function collectExpandedDirectoryPaths(items: FileTreeNode[]): string[] {
   const paths: string[] = [];

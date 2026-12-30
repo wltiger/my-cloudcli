@@ -132,6 +132,10 @@
     "newFolder": "New Folder (Cmd+Shift+N)",
     "refresh": "Refresh",
     "collapseAll": "Collapse All",
+    "showHidden": "Show hidden and ignored files (search skips them)",
+    "searchIndexing": "Still searching this project…",
+    "searchCapped": "This project is too large to search in full; some files are missing here.",
+    "searchLimited": "Only the first matches are shown. Type more to narrow them down.",
     "context": {
       "rename": "Rename",
       "delete": "Delete",

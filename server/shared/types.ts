@@ -1971,12 +1971,17 @@ export type FileTreeBrowseServices = {
   searchFiles(input: {
     projectId: string;
     query: string;
-    /** `name` matches files and folders by name; `path` matches files by name or path. */
+    /** `name` finds files and folders by name; `path` finds files whose path holds every word. */
     match: 'name' | 'path';
     limit: number;
     /** Walk the project again even when the last walk is recent, after a change made in the UI. */
     refresh?: boolean;
-  }): Promise<{ entries: FileTreeNode[]; hasMore: boolean; coverage: FileTreeSearchCoverage }>;
+  }): Promise<{
+    /** `relativePath` is relative to the project root, with forward slashes. */
+    entries: Array<FileTreeNode & { relativePath: string }>;
+    hasMore: boolean;
+    coverage: FileTreeSearchCoverage;
+  }>;
   /** The file a chat message meant by a full, partial or bare file name, or `null`. */
   resolveFileReference(input: { projectId: string; reference: string }): Promise<{ path: string | null }>;
 };

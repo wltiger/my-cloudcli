@@ -1178,6 +1178,20 @@ export type FileTreeNode = {
   [key: string]: unknown;
 };
 
+/**
+ * Matches of a project-wide file search, flat and without `children`.
+ *
+ * `coverage` is `indexing` while the server still walks the project (asking
+ * again finds more) and `capped` when the project is larger than a search
+ * covers; `hasMore` says more matches exist than the requested limit.
+ */
+export type FileSearchResult = {
+  /** `relativePath` is relative to the project root, with forward slashes. */
+  entries: Array<FileTreeNode & { relativePath: string }>;
+  hasMore: boolean;
+  coverage: 'complete' | 'indexing' | 'capped';
+};
+
 /** The image the file tree asked to preview, carrying the path plus the DB `projectId` the image viewer needs to build its raw content URL. */
 export type FileTreeImageSelection = {
   name: string;

@@ -123,6 +123,10 @@
     "newFolder": "新增資料夾 (Cmd+Shift+N)",
     "refresh": "重新整理",
     "collapseAll": "全部收合",
+    "showHidden": "顯示隱藏和被忽略的檔案（搜尋不包含這些）",
+    "searchIndexing": "還在搜尋整個專案…",
+    "searchCapped": "專案太大，未能全部搜尋完，這裡可能缺少部分檔案。",
+    "searchLimited": "只顯示了前面一部分結果，多輸入幾個字可以縮小範圍。",
     "context": {
       "rename": "重新命名",
       "delete": "刪除",

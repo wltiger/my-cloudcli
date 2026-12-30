@@ -8,9 +8,9 @@ import FileTreeList from '@/modules/file-tree/FileTreeList';
 
 type FileTreeBodyProps = {
   files: FileTreeNode[];
-  filteredFiles: FileTreeNode[];
+  /** Whether `files` are search matches rather than the project. */
+  isSearch: boolean;
   error?: string | null;
-  searchQuery: string;
   viewMode: FileTreeViewMode;
   expandedDirs: Set<string>;
   onItemClick: (item: FileTreeNode) => void;
@@ -42,9 +42,8 @@ type FileTreeBodyProps = {
 /** Rendered by FileTree to choose between the empty/error states and the file list. */
 export default function FileTreeBody({
   files,
-  filteredFiles,
+  isSearch,
   error,
-  searchQuery,
   viewMode,
   expandedDirs,
   onItemClick,
@@ -80,21 +79,21 @@ export default function FileTreeBody({
           title={t('fileTree.loadFailed')}
           description={error}
         />
+      ) : files.length === 0 && isSearch ? (
+        <FileTreeEmptyState
+          icon={Search}
+          title={t('fileTree.noMatchesFound')}
+          description={t('fileTree.tryDifferentSearch')}
+        />
       ) : files.length === 0 ? (
         <FileTreeEmptyState
           icon={Folder}
           title={t('fileTree.noFilesFound')}
           description={t('fileTree.checkProjectPath')}
         />
-      ) : filteredFiles.length === 0 && searchQuery ? (
-        <FileTreeEmptyState
-          icon={Search}
-          title={t('fileTree.noMatchesFound')}
-          description={t('fileTree.tryDifferentSearch')}
-        />
       ) : (
         <FileTreeList
-          items={filteredFiles}
+          items={files}
           viewMode={viewMode}
           expandedDirs={expandedDirs}
           onItemClick={onItemClick}

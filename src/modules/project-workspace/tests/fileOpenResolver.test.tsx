@@ -8,17 +8,17 @@ import type { Project } from '@/shared/types';
 /**
  * Regression guard: an absolute path must open the file it names.
  *
- * `findBestMatch` falls back to matching by filename, which is what makes bare
+ * The server falls back to matching by filename, which is what makes bare
  * references like `foo.ts` work. Applied to an absolute path it silently
  * rewrote the reference: asking for `/home/user/.config/CLAUDE.md` opened the
  * project's own `CLAUDE.md` — a different file, with no error, indistinguishable
  * from the right one.
  */
 
-const getFiles = vi.fn();
+const resolveFileReference = vi.fn();
 
 vi.mock('@/shared/api', () => ({
-  api: { getFiles: (...args: unknown[]) => getFiles(...args) },
+  api: { resolveFileReference: (...args: unknown[]) => resolveFileReference(...args) },
 }));
 
 const { useFileOpenResolver } = await import('@/modules/project-workspace/hooks/useFileOpenResolver');
@@ -26,19 +26,18 @@ const { useFileOpenResolver } = await import('@/modules/project-workspace/hooks/
 const ROOT = '/home/odoo/workspace/personal';
 const project: Project = { projectId: 'p1', displayName: 'personal', fullPath: ROOT };
 
-const tree = [
-  { type: 'file', name: 'CLAUDE.md', path: `${ROOT}/CLAUDE.md` },
-  {
-    type: 'directory',
-    name: 'src',
-    path: `${ROOT}/src`,
-    children: [{ type: 'file', name: 'foo.ts', path: `${ROOT}/src/foo.ts` }],
-  },
-];
+// What the server finds for a reference; matching itself is tested there.
+const found: Record<string, string> = {
+  'foo.ts': `${ROOT}/src/foo.ts`,
+  'src/foo.ts': `${ROOT}/src/foo.ts`,
+};
 
 const setup = () => {
-  getFiles.mockReset();
-  getFiles.mockResolvedValue({ ok: true, json: async () => tree });
+  resolveFileReference.mockReset();
+  resolveFileReference.mockImplementation(async (_projectId: string, reference: string) => ({
+    ok: true,
+    json: async () => ({ path: found[reference] ?? null }),
+  }));
   const onFileOpen = vi.fn();
   const { result } = renderHook(() => useFileOpenResolver(project, onFileOpen));
   return { resolve: result.current, onFileOpen };
@@ -49,8 +48,8 @@ test('an absolute path outside the project is passed through untouched', async (
   resolve('/home/odoo/.claude/CLAUDE.md');
   await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
   assert.equal(onFileOpen.mock.calls[0][0], '/home/odoo/.claude/CLAUDE.md');
-  // It does not even need the tree, so no request goes out.
-  assert.equal(getFiles.mock.calls.length, 0);
+  // It already names one file, so no request goes out.
+  assert.equal(resolveFileReference.mock.calls.length, 0);
 });
 
 test('an absolute path inside the project resolves to itself, as before', async () => {
@@ -60,7 +59,7 @@ test('an absolute path inside the project resolves to itself, as before', async 
   assert.equal(onFileOpen.mock.calls[0][0], `${ROOT}/src/foo.ts`);
 });
 
-test('partial references still match against the tree', async () => {
+test('partial references open the file the server finds', async () => {
   const { resolve, onFileOpen } = setup();
   resolve('foo.ts');
   await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));

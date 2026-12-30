@@ -327,8 +327,18 @@ export const api = {
     get(fileContentPath(projectId, filePath), options),
   saveFile: (projectId: string, filePath: string, content: string) =>
     put(`/api/file-tree/projects/${projectId}/file`, { filePath, content }),
-  getFiles: (projectId: string, options: ApiRequestOptions = {}) =>
-    get(`/api/file-tree/projects/${projectId}/files${query({ respectGitignore: true })}`, options),
+  // One folder's own entries; an empty path is the project root. The files of a
+  // project are never fetched all at once: it can hold tens of thousands.
+  listDirectory: (projectId: string, path: string, showHidden: boolean, options: ApiRequestOptions = {}) =>
+    get(`/api/file-tree/projects/${projectId}/directory${query({ path, showHidden })}`, options),
+  searchFiles: (
+    projectId: string,
+    search: { query: string; match: 'name' | 'path'; limit: number; refresh?: boolean },
+    options: ApiRequestOptions = {},
+  ) => get(`/api/file-tree/projects/${projectId}/search${query(search)}`, options),
+  // The project file a chat message means by a full, partial or bare file name.
+  resolveFileReference: (projectId: string, reference: string) =>
+    get(`/api/file-tree/projects/${projectId}/resolve${query({ reference })}`),
 
   // File operations
   createFile: (

@@ -1,41 +1,27 @@
-import { api } from '@/shared/api';
-import { useApiSource } from '@/modules/command-palette/hooks/useApiSource';
+import { useMemo } from 'react';
+
+import { useProjectFileSearch } from '@/shared/hooks/useProjectFileSearch';
 
 export type FileResult = {
   path: string;
   name: string;
 };
 
-type FileNode = {
-  type: 'file' | 'directory';
-  name: string;
-  path: string;
-  children?: FileNode[];
-};
-
 const MAX_FILES = 500;
+const TYPING_PAUSE_MS = 150;
 
-function flatten(nodes: FileNode[], out: FileResult[]): void {
-  for (const node of nodes) {
-    if (out.length >= MAX_FILES) return;
-    if (node.type === 'file') {
-      out.push({ path: node.path, name: node.name });
-    } else if (node.children && node.children.length > 0) {
-      flatten(node.children, out);
-    }
-  }
-}
-
-export function useFilesSource(projectId: string | undefined, enabled: boolean) {
-  return useApiSource<FileResult, unknown>({
-    enabled: enabled && !!projectId,
-    deps: [projectId],
-    fetcher: (signal) => api.getFiles(projectId!, { signal }),
-    parse: (data) => {
-      const tree: FileNode[] = Array.isArray(data) ? (data as FileNode[]) : [];
-      const flat: FileResult[] = [];
-      flatten(tree, flat);
-      return flat;
-    },
+/** The project files matching the palette's search text, or the first ones while it is empty. */
+export function useFilesSource(projectId: string | undefined, query: string, enabled: boolean): FileResult[] {
+  const result = useProjectFileSearch({
+    projectId: enabled ? projectId : undefined,
+    query: query.trim(),
+    match: 'path',
+    limit: MAX_FILES,
+    delayMs: TYPING_PAUSE_MS,
   });
+
+  return useMemo(
+    () => (result?.entries ?? []).map(({ path, name }) => ({ path, name })),
+    [result],
+  );
 }

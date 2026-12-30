@@ -833,3 +833,13 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 **和官方的差异。** 打开 `web-terminal` 插件时，页面注册一份自带的 `Cascadia Mono`（210 KB，字重 200–700）。它就是插件列表里的第一个名字，所以手机和桌面用同一个字体文件，插件本身不用改。挂载要等字体就绪，因为 xterm 只量一次字宽。每个页面只试一次：超过 3 秒或出错，终端就用设备自己的字体打开，之后才到的字体不再使用。中文仍用各系统自己的字体。内置的 Shell 标签页有自己的列表（`Menlo, Monaco, …`），不受影响。
 
 **同步官方时怎么办。** 保留 `PluginTabContent.tsx` 里的这三行；`await` 必须在 `mod.mount` 之前。插件仓库里还没合并的 PR #26（cloudcli-plugin-terminal）把等宽字体挪到了前面：它发布后，没有这一条间距也是对的，但它的列表以 `ui-monospace, "SF Mono", Menlo` 开头，iPhone 上最先匹配到的就不再是这个字体，两边又会不一样。到时再决定这样够不够好、要不要退役这一条。
+
+## 50. 文件按文件夹读取，搜索交给服务器
+
+**涉及文件。** *fork 自有：* `server/modules/file-tree/file-tree-browse.service.ts` 和 `file-tree-browse.routes.ts`（测试 `tests/file-tree-browse.test.ts`）、`src/shared/hooks/useProjectFileSearch.ts`，以及 `src/modules/file-tree/` 下的 `hooks/useLazyFileTree.ts`、`hooks/useFileTreeServerSearch.ts`、`hooks/useShowHiddenFiles.ts`、`utils/fileTreeResponse.ts`、`utils/fileSearchTree.ts`、`IncrementalRows.tsx`，测试 `lazyFileTree`、`fileSearchTree`、`folderDownload`。*官方的文件（小改动）：* `file-tree.service.ts` 和 `file-tree.routes.ts`（给九个辅助函数加了 `export`）、`file-tree.module.ts`（挂上第二个路由）、`server/shared/types.ts`、`src/shared/types.ts`、`src/shared/api.ts`、`FileTreeNode.tsx`、`FileTreeList.tsx`、`FileTreeBody.tsx`、`FileTreeHeader.tsx`、`useFileTreeOperations.ts`、`utils/revealDirectory.ts`、`CommandPalette.tsx`（多传一个参数）。*官方的文件（改了接法）：* `FileTree.tsx`、`src/modules/chat/hooks/useFileMentions.tsx`、`src/modules/command-palette/hooks/useFilesSource.ts`、`src/modules/project-workspace/hooks/useFileOpenResolver.ts`，以及测试 `fileMentionsRefresh`、`fileOpenResolver`、`revealDirectoryWiring`。*官方的文件，这里已删除：* `hooks/useFileTreeData.ts`、`hooks/useFileTreeSearch.ts`。
+
+**为什么改。** 官方一次请求读完整个项目，超过 10,000 项就拒绝（`FILE_TREE_TOO_LARGE`）。维护者机器上有 6 个项目超过这个数，文件标签页只显示报错；`@` 选文件、命令面板搜文件、点聊天里的文件名用的是同一个请求，也悄悄什么都找不到。
+
+**和官方的差异。** *读取：* `GET …/directory?path=&showHidden=` 只返回一个文件夹；标签页先读根目录，点开哪个文件夹再读哪个。没有数量上限，也没有深度上限。再次点开时先显示原来的内容，同时重新读取。刷新只重读根目录和已展开的文件夹。一个文件夹的行每次画 200 行，滚到底再画下一批。*搜索：* `GET …/search?query=&match=name|path&limit=&refresh=` 由浅到深遍历项目，存成内存里的清单（最多 200,000 项、60 秒，闲置 5 分钟后丢弃）再从中查找；还在遍历时先用已知的部分回答，并标明 `coverage: indexing`，前端会再问一次。`GET …/resolve?reference=` 找出聊天里的文件名指的是哪个文件。三个接口都沿用官方的隐藏规则。*隐藏文件：* 工具栏上有个开关，打开后连隐藏和被忽略的内容也列出来，包括 `node_modules` 和 `.git`；搜索始终不包含它们。*下载文件夹* 时从服务器读取内容，因为树里只有展开过的部分。官方的 `…/files` 接口没动，但前端已经不用它。
+
+**同步官方时怎么办。** 保留我们的。官方如果改了那两个已删除的 hook，继续保持删除，再看改动对 `useLazyFileTree` / `useProjectFileSearch` 有没有意义。官方如果改了 `file-tree.service.ts` 里的隐藏规则，直接采用：新的 service 就是从那里导入的。官方如果自己做了按需读取的文件树，先对比四个使用方（文件标签页、`@`、命令面板、聊天里的文件链接），再决定要不要退役这一条。

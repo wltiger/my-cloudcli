@@ -14,18 +14,22 @@ import type { Project } from '@/shared/types';
 
 const ROOT = '/home/odoo/workspace/personal';
 
-const tree = [
-  {
-    type: 'directory',
-    name: 'decisions',
-    path: `${ROOT}/decisions`,
-    children: [{ type: 'file', name: '0001-first.md', path: `${ROOT}/decisions/0001-first.md` }],
-  },
-];
+// One folder's own entries per request, as the server lists them.
+const directories: Record<string, unknown[]> = {
+  '': [{ type: 'directory', name: 'decisions', path: `${ROOT}/decisions` }],
+  [`${ROOT}/decisions`]: [
+    { type: 'directory', name: 'old', path: `${ROOT}/decisions/old` },
+    { type: 'file', name: '0001-first.md', path: `${ROOT}/decisions/0001-first.md` },
+  ],
+  [`${ROOT}/decisions/old`]: [{ type: 'file', name: '0000-draft.md', path: `${ROOT}/decisions/old/0000-draft.md` }],
+};
 
 vi.mock('@/shared/api', () => ({
   api: {
-    getFiles: async () => ({ ok: true, json: async () => tree }),
+    listDirectory: async (_projectId: string, path: string) => ({
+      ok: true,
+      json: async () => ({ entries: directories[path] }),
+    }),
   },
 }));
 
@@ -39,6 +43,12 @@ test('a relative directory reference expands that folder in the tree', async () 
   await waitFor(() => assert.ok(screen.getByText('decisions')));
   // Visible only because the folder was expanded for us.
   await waitFor(() => assert.ok(screen.getByText('0001-first.md')));
+});
+
+test('a nested reference opens every folder on the way, each read in turn', async () => {
+  render(<FileTree selectedProject={project} revealDirectory={{ path: 'decisions/old/' }} />);
+
+  await waitFor(() => assert.ok(screen.getByText('0000-draft.md')));
 });
 
 test('a folder nobody asked for stays closed', async () => {

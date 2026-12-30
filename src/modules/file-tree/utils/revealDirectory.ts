@@ -8,6 +8,15 @@ const normalizePath = (value: string): string =>
 
 const isAbsolutePath = (value: string): boolean => /^(\/|[A-Za-z]:\/)/.test(value);
 
+/** Whether the folder at `directoryPath` is in the loaded tree with its own entries read. */
+export function hasReadDirectory(files: FileTreeNode[], directoryPath: string): boolean {
+  return files.some((node) => (
+    node.path === directoryPath
+      ? node.children !== undefined
+      : hasReadDirectory(node.children ?? [], directoryPath)
+  ));
+}
+
 /**
  * The paths to expand, root first, so `reference` becomes visible in the file
  * tree; empty when the reference is not inside the loaded tree.

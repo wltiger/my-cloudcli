@@ -132,6 +132,10 @@
     "newFolder": "新建文件夹 (Cmd+Shift+N)",
     "refresh": "刷新",
     "collapseAll": "全部折叠",
+    "showHidden": "显示隐藏和被忽略的文件（搜索不包含这些）",
+    "searchIndexing": "还在搜索整个项目…",
+    "searchCapped": "项目太大，没能全部搜完，这里可能缺少部分文件。",
+    "searchLimited": "只显示了前面一部分结果，多输入几个字可以缩小范围。",
     "context": {
       "rename": "重命名",
       "delete": "删除",

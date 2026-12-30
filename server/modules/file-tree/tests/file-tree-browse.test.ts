@@ -204,6 +204,8 @@ test('searchFiles by name matches folders; by path matches only files, name hits
     ['chat.md', 'chat/tests/chat.test.ts', 'chat/index.ts'],
   );
   assert.deepEqual(relativePaths((await search(service, 'chat\\ind', 'path')).entries), ['chat/index.ts']);
+  const byWords = await search(service, 'test chat', 'path');
+  assert.deepEqual(byWords.entries.map((entry) => entry.relativePath), ['chat/tests/chat.test.ts']);
 });
 
 test('searchFiles says when it returned only part of the matches or of the project', async () => {

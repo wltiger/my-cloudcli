@@ -5,6 +5,7 @@ import JSZip from 'jszip';
 import { api } from '@/shared/api';
 import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
 import type { FileTreeNode,Project } from '@/shared/types';
+import { readFileTreeResponse } from '@/modules/file-tree/utils/fileTreeResponse';
 import { toProjectRelativePath } from '@/modules/file-tree/utils/fileTreeUtils';
 
 // Invalid filename characters
@@ -23,6 +24,8 @@ export type DeleteConfirmation = {
 
 export type UseFileTreeOperationsOptions = {
   selectedProject: Project | null;
+  /** Whether a folder download includes hidden and ignored entries, as the tree shows them. */
+  showHidden: boolean;
   onRefresh: () => void;
   showToast: (message: string, type: 'success' | 'error') => void;
 };
@@ -65,6 +68,7 @@ export type UseFileTreeOperationsResult = {
 
 export function useFileTreeOperations({
   selectedProject,
+  showHidden,
   onRefresh,
   showToast,
 }: UseFileTreeOperationsOptions): UseFileTreeOperationsResult {
@@ -284,6 +288,12 @@ export function useFileTreeOperations({
 
     const zip = new JSZip();
 
+    // Read from the server: the tree only holds the folders opened so far.
+    const listFolder = async (folderPath: string) => {
+      const response = await api.listDirectory(selectedProject.projectId, folderPath, showHidden);
+      return (await readFileTreeResponse<{ entries: FileTreeNode[] }>(response)).entries;
+    };
+
     // Recursively get all files in the folder
     const collectFiles = async (node: FileTreeNode, currentPath: string) => {
       const fullPath = currentPath ? `${currentPath}/${node.name}` : node.name;
@@ -297,19 +307,16 @@ export function useFileTreeOperations({
         // Store raw bytes in the archive so binary files stay intact.
         const fileBytes = await response.arrayBuffer();
         zip.file(fullPath, fileBytes);
-      } else if (node.type === 'directory' && node.children) {
+      } else {
         // Recursively process children
-        for (const child of node.children) {
+        for (const child of await listFolder(node.path)) {
           await collectFiles(child, fullPath);
         }
       }
     };
 
-    // If the folder has children, process them
-    if (folder.children && folder.children.length > 0) {
-      for (const child of folder.children) {
-        await collectFiles(child, '');
-      }
+    for (const child of await listFolder(folder.path)) {
+      await collectFiles(child, '');
     }
 
     // Generate ZIP file
@@ -317,7 +324,7 @@ export function useFileTreeOperations({
     downloadBlob(zipBlob, `${folder.name}.zip`);
 
     showToast(t('fileTree.toast.folderDownloaded', 'Folder downloaded as ZIP'), 'success');
-  }, [selectedProject, showToast, t]);
+  }, [selectedProject, showHidden, showToast, t]);
 
   // Download file or folder. Declared after the two helpers it dispatches to so
   // it does not read them before initialization; both are memoized on

@@ -6,6 +6,7 @@ import { cn } from '@/shared/utils';
 import type { FileTreeNode as FileTreeNodeType, FileTreeViewMode } from '@/shared/types';
 import { Input } from '@/shared/ui';
 import FileContextMenu, { type FileContextMenuTrigger } from '@/modules/file-tree/FileContextMenu';
+import IncrementalRows from '@/modules/file-tree/IncrementalRows';
 
 type FileTreeNodeProps = {
   item: FileTreeNodeType;
@@ -290,6 +291,15 @@ export default function FileTreeNode({
         renderRowContent()
       )}
 
+      {isDirectory && isOpen && !item.children && (
+        <p
+          className="py-[3px] text-[13px] leading-tight text-muted-foreground"
+          style={{ paddingLeft: `${(level + 1) * 16 + 22}px` }}
+        >
+          {t('fileTree.context.loading', 'Loading...')}
+        </p>
+      )}
+
       {isDirectory && isOpen && hasChildren && (
         <div className="relative">
           <span
@@ -297,7 +307,7 @@ export default function FileTreeNode({
             style={{ left: `${level * 16 + 14}px` }}
             aria-hidden="true"
           />
-          {item.children?.map((child) => (
+          <IncrementalRows items={item.children ?? []} renderRow={(child) => (
             <FileTreeNode
               key={child.path}
               item={child}
@@ -327,7 +337,7 @@ export default function FileTreeNode({
               renameInputRef={renameInputRef}
               operationLoading={operationLoading}
             />
-          ))}
+          )} />
         </div>
       )}
     </div>

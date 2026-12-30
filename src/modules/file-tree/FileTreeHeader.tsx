@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { ChangeEvent } from 'react';
-import { ChevronDown, Eye, FileText, FolderPlus, List, Loader2, RefreshCw, Search, TableProperties, Upload, X } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, FileText, FolderPlus, List, Loader2, RefreshCw, Search, TableProperties, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button, Input } from '@/shared/ui';
@@ -18,6 +18,9 @@ type FileTreeHeaderProps = {
   onUploadFiles?: (files: FileList) => void;
   onRefresh?: () => void;
   onCollapseAll?: () => void;
+  // Whether hidden and ignored entries are listed too
+  showHidden: boolean;
+  onToggleShowHidden: () => void;
   // Loading state
   loading?: boolean;
   operationLoading?: boolean;
@@ -38,6 +41,8 @@ export default function FileTreeHeader({
   onUploadFiles,
   onRefresh,
   onCollapseAll,
+  showHidden,
+  onToggleShowHidden,
   loading,
   operationLoading,
   isUploading,
@@ -157,6 +162,17 @@ export default function FileTreeHeader({
               <ChevronDown className="h-3.5 w-3.5" />
             </Button>
           )}
+          <Button
+            variant={showHidden ? 'default' : 'ghost'}
+            size="sm"
+            className="h-7 w-7 p-0"
+            onClick={onToggleShowHidden}
+            title={t('fileTree.showHidden', 'Show hidden and ignored files (search skips them)')}
+            aria-label={t('fileTree.showHidden', 'Show hidden and ignored files (search skips them)')}
+            aria-pressed={showHidden}
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+          </Button>
           {/* Divider */}
           <div className="mx-0.5 h-4 w-px bg-border" />
           {/* View mode buttons */}

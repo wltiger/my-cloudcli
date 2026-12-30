@@ -336,7 +336,8 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
     async searchFiles({ projectId, query, match, limit, refresh }) {
       const projectRoot = await resolveProjectRoot(projectId);
       const index = await readProjectIndex(projectRoot, refresh);
-      const needle = toForwardSlashes(query.trim()).toLowerCase();
+      const text = toForwardSlashes(query.trim()).toLowerCase();
+      const words = match === 'path' ? text.split(/\s+/) : [text];
 
       // A hit in the name comes before one that is only in the folders above it.
       const nameMatches: IndexedEntry[] = [];
@@ -346,19 +347,24 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
           continue;
         }
         const relativePath = entry.relativePath.toLowerCase();
-        if (baseName(relativePath).includes(needle)) {
+        const name = baseName(relativePath);
+        if (words.every((word) => name.includes(word))) {
           nameMatches.push(entry);
-        } else if (match === 'path' && relativePath.includes(needle)) {
+        } else if (match === 'path' && words.every((word) => relativePath.includes(word))) {
           pathMatches.push(entry);
         }
       }
 
       const matches = nameMatches.concat(pathMatches);
+      const entries = await describeEntries(matches.slice(0, limit).map((entry) => ({
+        path: path.join(projectRoot, entry.relativePath),
+        type: entry.type,
+      })));
       return {
-        entries: await describeEntries(matches.slice(0, limit).map((entry) => ({
-          path: path.join(projectRoot, entry.relativePath),
-          type: entry.type,
-        }))),
+        entries: entries.map((entry) => ({
+          ...entry,
+          relativePath: toForwardSlashes(path.relative(projectRoot, entry.path)),
+        })),
         hasMore: matches.length > limit,
         coverage: index.coverage,
       };

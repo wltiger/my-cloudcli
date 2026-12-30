@@ -57,6 +57,7 @@ const renderOperations = () => {
   const showToast = vi.fn<(message: string, type: 'success' | 'error') => void>();
   const { result } = renderHook(() => useFileTreeOperations({
     selectedProject: null,
+    showHidden: false,
     onRefresh: () => {},
     showToast,
   }));
