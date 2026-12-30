@@ -134,3 +134,17 @@
     - 现象:模型目录里查不到它,请求带着自定义模型名和默认凭据发往默认地址(一般是登录的订阅),替换的系统提示词和声明窗口也丢,界面没有提示
     - 期望:不悄悄发往默认地址
     - 现状:v1.37.15 的模型限制(#2026)引入,三个审查模型都评为「中」;现有 13 个自定义模型的名字都不会被隐藏,本机也没配限制,目前碰不到。说明在 `fork-customizations.md` 条目 25。CLI 收到被禁模型名后怎么处理未测
+
+## 教训
+
+只计数，不随「开工」走。【全局】的等用户说「整理全局规则」时逐条定：写进全局、合并或丢掉，定完删条目。
+
+- 【项目】写 src/ 下的代码前，先读 `.agents/skills/frontend-module-standards/SKILL.md` · 1 次（2026-12-30）
+  现象：文件树和常用组合的前端代码写完才发现有这份规范（CLAUDE.md 只提了后端那份），review 指出一批新 state 缺注释。
+  拟写：- Before writing code under `src/`, read `.agents/skills/frontend-module-standards/SKILL.md` (the frontend twin of the backend rules): every new state needs a comment that says why it exists, every exported component names its consumers.
+- 【项目】起开发服务器做浏览器测试时，带上假的 `ANTHROPIC_API_KEY` 和指向空地址的 `ANTHROPIC_BASE_URL` · 1 次（2026-12-30）
+  现象：测试脚本在 `@` 结果回来前按了 Enter，把「看」真的发给了 Claude（那次碰巧没有凭据，费用 $0）。
+  拟写：- Start a dev server for browser tests with `ANTHROPIC_API_KEY=fake-key ANTHROPIC_BASE_URL=http://127.0.0.1:9`: a stray Enter then reaches no model, and Claude still shows as signed in.
+- 【项目】前端测试断言元素不存在时，用 `assert.ok(!screen.queryByText(…))` · 1 次（2026-12-30）
+  现象：`assert.equal(screen.queryByText('src'), null)` 放在 `waitFor` 里，失败时 node:assert 把整棵 DOM 打印出来，worker 内存耗尽，只报 `Channel closed`，看不出是哪条断言。
+  拟写：- In vitest files never hand a DOM node to `assert.equal`: on failure node:assert prints the whole DOM, which inside `waitFor` ends as an out-of-memory `Channel closed`. Use `assert.ok(!screen.queryByText(…))`.
