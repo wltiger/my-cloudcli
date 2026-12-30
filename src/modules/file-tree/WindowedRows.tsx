@@ -11,6 +11,8 @@ const DRAWN_MARGIN = '800px 0px';
 type WindowedRowsProps = {
   items: FileTreeNode[];
   renderRow: (item: FileTreeNode) => ReactNode;
+  /** The open folders. Their rows stay drawn: only a folder's own list knows how high it is. */
+  expandedDirs: Set<string>;
 };
 
 function closestScrollContainer(element: HTMLElement): HTMLElement | null {
@@ -22,12 +24,25 @@ function closestScrollContainer(element: HTMLElement): HTMLElement | null {
 }
 
 /** One stretch of rows: drawn while near the visible area, an empty box of the same height otherwise. */
-function RowChunk({ items, renderRow, drawnAtFirst }: WindowedRowsProps & { drawnAtFirst: boolean }) {
+function RowChunk({
+  items,
+  renderRow,
+  expandedDirs,
+  drawnAtFirst,
+}: WindowedRowsProps & { drawnAtFirst: boolean }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const [{ isDrawn, height }, setBox] = useState({
-    isDrawn: drawnAtFirst,
-    height: items.length * ESTIMATED_ROW_HEIGHT,
+  // Whether the chunk is near the visible area, and the height of its rows with
+  // every folder closed (`null` until measured) to hold their place otherwise.
+  const [{ isNear, closedHeight }, setBox] = useState<{ isNear: boolean; closedHeight: number | null }>({
+    isNear: drawnAtFirst,
+    closedHeight: null,
   });
+  const holdsOpenFolder = items.some((item) => expandedDirs.has(item.path));
+  const holdsOpenFolderRef = useRef(holdsOpenFolder);
+  useEffect(() => {
+    holdsOpenFolderRef.current = holdsOpenFolder;
+  }, [holdsOpenFolder]);
+  const isDrawn = isNear || holdsOpenFolder;
 
   useEffect(() => {
     const box = boxRef.current;
@@ -38,7 +53,10 @@ function RowChunk({ items, renderRow, drawnAtFirst }: WindowedRowsProps & { draw
       const { isIntersecting, boundingClientRect } = entries[entries.length - 1];
       // No height means the whole tab is hidden, which says nothing about the scroll position.
       if (boundingClientRect.height > 0) {
-        setBox({ isDrawn: isIntersecting, height: boundingClientRect.height });
+        setBox((current) => ({
+          isNear: isIntersecting,
+          closedHeight: holdsOpenFolderRef.current ? current.closedHeight : boundingClientRect.height,
+        }));
       }
     }, { root: closestScrollContainer(box), rootMargin: DRAWN_MARGIN });
     observer.observe(box);
@@ -46,7 +64,7 @@ function RowChunk({ items, renderRow, drawnAtFirst }: WindowedRowsProps & { draw
   }, []);
 
   return (
-    <div ref={boxRef} style={isDrawn ? undefined : { height }}>
+    <div ref={boxRef} style={isDrawn ? undefined : { height: closedHeight ?? items.length * ESTIMATED_ROW_HEIGHT }}>
       {isDrawn && items.map(renderRow)}
     </div>
   );
@@ -57,7 +75,7 @@ function RowChunk({ items, renderRow, drawnAtFirst }: WindowedRowsProps & { draw
  * a folder can hold tens of thousands of files. Used by FileTreeList for the
  * project root and by FileTreeNode for every open folder.
  */
-export default function WindowedRows({ items, renderRow }: WindowedRowsProps) {
+export default function WindowedRows({ items, renderRow, expandedDirs }: WindowedRowsProps) {
   if (items.length <= CHUNK_SIZE) {
     return <>{items.map(renderRow)}</>;
   }
@@ -69,6 +87,7 @@ export default function WindowedRows({ items, renderRow }: WindowedRowsProps) {
         key={start}
         items={items.slice(start, start + CHUNK_SIZE)}
         renderRow={renderRow}
+        expandedDirs={expandedDirs}
         drawnAtFirst={start === 0}
       />,
     );

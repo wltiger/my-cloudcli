@@ -35,7 +35,10 @@ class FakeIntersectionObserver {
   }
 }
 
-vi.mock('@/shared/api', () => ({ api: { listDirectory, searchFiles, deleteFile } }));
+vi.mock('@/shared/api', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
+  api: { listDirectory, searchFiles, deleteFile },
+}));
 
 const { default: FileTree } = await import('@/modules/file-tree/FileTree');
 
@@ -158,7 +161,8 @@ test('another project never reads the folders left open in the last one', async 
 });
 
 test('a long folder draws only the rows near the visible area, and keeps the height of the rest', async () => {
-  directories[''] = Array.from({ length: 250 }, (_, index) => file(`file-${index}.txt`));
+  directories[''] = [folder('dir'), ...Array.from({ length: 250 }, (_, index) => file(`file-${index}.txt`))];
+  directories[`${ROOT}/dir`] = [];
   render(<FileTree selectedProject={project()} />);
   const firstRow = await screen.findByText('file-0.txt');
   const [top, , bottom] = FakeIntersectionObserver.all;
@@ -174,6 +178,15 @@ test('a long folder draws only the rows near the visible area, and keeps the hei
   assert.ok(screen.getByText('file-249.txt'));
   assert.ok(!screen.queryByText('file-0.txt'));
   assert.equal(topBox.style.height, '2640px');
+
+  // A folder that is open keeps its rows, however far away it is.
+  act(() => top.report(true, 2_640));
+  fireEvent.click(screen.getByText('dir'));
+  act(() => top.report(false, 90_000));
+  assert.ok(screen.getByText('dir'));
+  fireEvent.click(screen.getByText('dir'));
+  assert.ok(!screen.queryByText('dir'));
+  assert.equal(topBox.style.height, '2640px', 'closed again, it takes the room of its rows alone');
 
   // Hiding the tab reports no height; what was drawn stays.
   act(() => bottom.report(false, 0));

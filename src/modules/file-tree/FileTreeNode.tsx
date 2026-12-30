@@ -307,7 +307,7 @@ export default function FileTreeNode({
             style={{ left: `${level * 16 + 14}px` }}
             aria-hidden="true"
           />
-          <WindowedRows items={item.children ?? []} renderRow={(child) => (
+          <WindowedRows items={item.children ?? []} expandedDirs={expandedDirs} renderRow={(child) => (
             <FileTreeNode
               key={child.path}
               item={child}

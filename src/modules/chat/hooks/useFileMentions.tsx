@@ -24,8 +24,6 @@ const MENTION_LIMIT = 10;
 export function useFileMentions({ selectedProject, input, setInput, textareaRef }: UseFileMentionsOptions) {
   const projectId = selectedProject?.projectId;
   const [fileMentions, setFileMentions] = useState<string[]>([]);
-  // The text after the `@` the caret is in.
-  const [mentionQuery, setMentionQuery] = useState('');
   const [showFileDropdown, setShowFileDropdown] = useState(false);
   const [selectedFileIndex, setSelectedFileIndex] = useState(-1);
   const [cursorPosition, setCursorPosition] = useState(0);
@@ -42,7 +40,8 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
   // Searched on the server for every change of the query: a project can hold far
   // more files than the browser should load. Closing the dropdown drops the
   // request, so a late reply cannot open it again.
-  const searchResult = useProjectFileSearch({
+  const mentionQuery = input.slice(0, cursorPosition).split('@').pop() ?? '';
+  const { result: searchResult, isPending: isSearchPending } = useProjectFileSearch({
     projectId: showFileDropdown ? projectId : undefined,
     query: mentionQuery,
     match: 'path',
@@ -82,7 +81,6 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
     setAtSymbolPosition(lastAtIndex);
     setShowFileDropdown(true);
     setSelectedFileIndex(-1);
-    setMentionQuery(textAfterAt);
   }, [input, cursorPosition]);
 
   const activeFileMentions = useMemo(() => {
@@ -189,6 +187,14 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
       }
 
       if (filteredFiles.length === 0) {
+        // Typed faster than the server answers: this key is meant for the list
+        // about to appear, and must not send the half-typed mention instead.
+        const picksFile = (event.key === 'Enter' || event.key === 'Tab')
+          && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+        if (isSearchPending && picksFile) {
+          event.preventDefault();
+          return true;
+        }
         return false;
       }
 
@@ -220,7 +226,7 @@ export function useFileMentions({ selectedProject, input, setInput, textareaRef 
 
       return false;
     },
-    [showFileDropdown, filteredFiles, selectedFileIndex, selectFile],
+    [showFileDropdown, filteredFiles, isSearchPending, selectedFileIndex, selectFile],
   );
 
   return {

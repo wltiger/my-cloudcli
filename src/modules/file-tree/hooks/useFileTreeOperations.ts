@@ -2,10 +2,9 @@ import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import JSZip from 'jszip';
 
-import { api } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
 import type { FileTreeNode,Project } from '@/shared/types';
-import { readFileTreeResponse } from '@/modules/file-tree/utils/fileTreeResponse';
 import { toProjectRelativePath } from '@/modules/file-tree/utils/fileTreeUtils';
 
 // Invalid filename characters
@@ -291,7 +290,7 @@ export function useFileTreeOperations({
     // Read from the server: the tree only holds the folders opened so far.
     const listFolder = async (folderPath: string) => {
       const response = await api.listDirectory(selectedProject.projectId, folderPath, showHidden);
-      return (await readFileTreeResponse<{ entries: FileTreeNode[] }>(response)).entries;
+      return (await readApiJson<{ entries: FileTreeNode[] }>(response)).entries;
     };
 
     // Recursively get all files in the folder

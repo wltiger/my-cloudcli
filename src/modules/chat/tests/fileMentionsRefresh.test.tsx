@@ -15,7 +15,8 @@ import type { Project } from '@/shared/types';
 const searchFiles = vi.fn();
 const warmUp = vi.fn(async () => ({ ok: true }));
 
-vi.mock('@/shared/api', () => ({
+vi.mock('@/shared/api', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   api: {
     searchFiles: (...args: unknown[]) => (
       (args[1] as { limit: number }).limit === 1 ? warmUp() : searchFiles(...args)
@@ -118,6 +119,52 @@ test('while a reply is on its way, only files that match what was typed stay off
     pending.resolve(['b.txt', 'lib/b.txt']);
   });
   await waitFor(() => assert.deepEqual(shownPaths(), ['b.txt', 'lib/b.txt']));
+});
+
+test('Enter before the first reply neither sends the half-typed mention nor picks anything', async () => {
+  resetSearch();
+  const pending = deferredResponse();
+  searchFiles.mockReturnValueOnce(pending.promise);
+  const { result, type, shownPaths, setInput } = renderMentions();
+  type('@foo');
+  await waitFor(() => assert.equal(searchFiles.mock.calls.length, 1));
+
+  const press = (key: string, extra = {}) => {
+    let handled = false;
+    act(() => {
+      handled = result.current.handleFileMentionsKeyDown({ ...keyEvent(key), ...extra });
+    });
+    return handled;
+  };
+  assert.equal(press('Enter'), true);
+  assert.equal(press('Enter', { ctrlKey: true }), false, 'an explicit send still goes through');
+
+  await act(async () => {
+    pending.resolve(['foo.ts']);
+  });
+  await waitFor(() => assert.deepEqual(shownPaths(), ['foo.ts']));
+  assert.equal(setInput.mock.calls.length, 0);
+  assert.equal(press('Enter'), true);
+  assert.equal(setInput.mock.calls[0][0], 'foo.ts ');
+});
+
+test('Enter sends as usual once the search found nothing or failed', async () => {
+  resetSearch();
+  searchFiles.mockResolvedValueOnce(searchResponse([]));
+  searchFiles.mockRejectedValueOnce(new Error('offline'));
+  const { result, type } = renderMentions();
+  const enterIsHandled = () => {
+    let handled = true;
+    act(() => {
+      handled = result.current.handleFileMentionsKeyDown(keyEvent('Enter'));
+    });
+    return handled;
+  };
+
+  type('mail me at foo@bar');
+  await waitFor(() => assert.equal(enterIsHandled(), false));
+  type('mail me at foo@bar.com');
+  await waitFor(() => assert.equal(enterIsHandled(), false));
 });
 
 test('an older reply that lands after a newer one cannot overwrite it', async () => {

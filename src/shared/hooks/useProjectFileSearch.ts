@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import type { FileSearchResult } from '@/shared/types';
 
 const STILL_INDEXING_RETRY_MS = 1_000;
@@ -18,10 +18,16 @@ type UseProjectFileSearchArgs = {
   onError?: (message: string) => void;
 };
 
+type UseProjectFileSearchResult = {
+  /** The last reply, which stays until the next one arrives. */
+  result: FileSearchResult | null;
+  /** The current query has had no reply yet, not even a failure. */
+  isPending: boolean;
+};
+
 /**
- * Searches a whole project's files on the server, whatever its size. The last
- * result stays until the next one arrives, and while the server is still reading
- * a large project the search repeats by itself.
+ * Searches a whole project's files on the server, whatever its size. While the
+ * server is still reading a large project the search repeats by itself.
  *
  * Used by the Files tab, the composer's `@` mentions and the command palette.
  */
@@ -33,13 +39,17 @@ export function useProjectFileSearch({
   delayMs = 0,
   refreshKey = 0,
   onError,
-}: UseProjectFileSearchArgs): FileSearchResult | null {
+}: UseProjectFileSearchArgs): UseProjectFileSearchResult {
+  // Kept with its project, so one project's matches never show in another.
   const [found, setFound] = useState<{ projectId: string; result: FileSearchResult } | null>(null);
+  // The query last answered: until it catches up, `found` is about older text.
+  const [answeredQuery, setAnsweredQuery] = useState<string | null>(null);
   const searchedRefreshKeyRef = useRef(refreshKey);
 
   useEffect(() => {
     if (!projectId) {
       setFound(null);
+      setAnsweredQuery(null);
       return;
     }
 
@@ -54,20 +64,19 @@ export function useProjectFileSearch({
           limit,
           refresh: searchedRefreshKeyRef.current !== refreshKey,
         }, { signal: controller.signal });
-        const body = await response.json() as FileSearchResult & { error?: string };
+        const result = await readApiJson<FileSearchResult>(response);
         if (controller.signal.aborted) {
           return;
         }
-        if (!response.ok) {
-          throw new Error(body.error || 'Unable to search this project.');
-        }
         searchedRefreshKeyRef.current = refreshKey;
-        setFound({ projectId, result: body });
-        if (body.coverage === 'indexing') {
+        setFound({ projectId, result });
+        setAnsweredQuery(query);
+        if (result.coverage === 'indexing') {
           timer = setTimeout(() => void search(), STILL_INDEXING_RETRY_MS);
         }
       } catch (error) {
         if (!controller.signal.aborted) {
+          setAnsweredQuery(query);
           onError?.((error as Error).message);
         }
       }
@@ -80,5 +89,8 @@ export function useProjectFileSearch({
     };
   }, [delayMs, limit, match, onError, projectId, query, refreshKey]);
 
-  return found && found.projectId === projectId ? found.result : null;
+  return {
+    result: found && found.projectId === projectId ? found.result : null,
+    isPending: projectId !== undefined && answeredQuery !== query,
+  };
 }

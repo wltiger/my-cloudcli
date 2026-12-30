@@ -12,7 +12,7 @@ export type ModelPresetRow = {
   preset: ModelPreset;
   key: string;
   modelLabel: string;
-  /** Empty when the model's own default applies. */
+  /** Empty when the model has no levels. */
   effortLabel: string;
   isCurrent: boolean;
   problem: ModelPresetProblem | null;
@@ -43,6 +43,7 @@ type ModelPresetsProps = ModelPresetListProps & {
 /** The presets on the new-session page: one tap picks all three, "Manage" arranges them. Rendered by ProviderSelectionEmptyState. */
 export default function ModelPresets({ rows, onSelect, onMove, onRemove }: ModelPresetsProps) {
   const { t } = useTranslation('chat');
+  // Arranging is a mode of its own, so the order and remove buttons are not in the way of a pick.
   const [managing, setManaging] = useState(false);
 
   if (rows.length === 0) {

@@ -18,6 +18,7 @@ import {
 import { createCustomModelLibraryRouter } from '@/modules/providers/custom-model-library.routes.js';
 import { toClaudeSentModelId } from '@/modules/providers/list/claude/claude-custom-endpoint.js';
 import { mapCliOptionsToSDK } from '@/modules/providers/list/claude/claude-runtime.provider.js';
+import { claudeModelRestrictionsService } from '@/modules/providers/services/claude-model-restrictions.service.js';
 import {
   assertValidModelVariant,
   resolveCustomModelDefaultEffort,
@@ -218,4 +219,13 @@ test('the routes validate their bodies and answer with the new catalog', async (
   } finally {
     server.close();
   }
+});
+
+test('a copy of a model is restricted exactly like the model itself', () => {
+  const options = ['opus', 'opus#2', 'sonnet#fast', 'gateway-model#2'].map((value) => ({ value, label: value }));
+  const allowed = claudeModelRestrictionsService.filterOptions(
+    options,
+    { available: ['sonnet'], match: 'prefix', denied: [] },
+  );
+  assert.deepEqual(allowed.map((option) => option.value), ['sonnet#fast', 'gateway-model#2']);
 });

@@ -20,8 +20,11 @@ import { FORBIDDEN_WORKSPACE_PATHS, normalizeProjectPath } from '@/shared/utils.
 // and the disk work a very broad project (a home directory) can cost.
 const MAXIMUM_INDEXED_ENTRIES = 200_000;
 const MAXIMUM_INDEXING_MS = 60_000;
-/** How long an unused index stays in memory. */
+/** A walk nobody has asked about for this long is given up; a waiting client asks every second. */
+const WALK_ABANDONED_MS = 10_000;
+/** How long an unused index stays in memory, and how many projects' indexes do. */
 const INDEX_KEPT_MS = 30 * 60_000;
+const MAXIMUM_KEPT_INDEXES = 4;
 /** An index is reused for this long, or for longer when it was slow to build. */
 const MINIMUM_INDEX_FRESH_MS = 1_000;
 const INDEX_FRESH_BUILD_TIMES = 5;
@@ -37,6 +40,7 @@ type BrowseDependencies = Pick<FileTreeServiceDependencies, 'fileSystem' | 'proj
   /** Overridden in tests. */
   maximumIndexedEntries?: number;
   indexWaitMs?: number;
+  walkAbandonedMs?: number;
 };
 
 type IndexedEntry = {
@@ -54,7 +58,9 @@ type ProjectFileIndex = {
 type ProjectIndexSlot = {
   /** The last finished index. */
   finished: ProjectFileIndex | null;
-  building: { index: ProjectFileIndex; done: Promise<void> } | null;
+  /** The walk under way; `isOutdated` once a refresh was asked for that it may already have passed. */
+  building: { index: ProjectFileIndex; done: Promise<void>; isOutdated: boolean } | null;
+  lastUsedAt: number;
   dropTimer: ReturnType<typeof setTimeout> | null;
 };
 
@@ -87,6 +93,7 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
   const { fileSystem, logger } = dependencies;
   const maximumIndexedEntries = dependencies.maximumIndexedEntries ?? MAXIMUM_INDEXED_ENTRIES;
   const indexWaitMs = dependencies.indexWaitMs ?? DEFAULT_INDEX_WAIT_MS;
+  const walkAbandonedMs = dependencies.walkAbandonedMs ?? WALK_ABANDONED_MS;
   const indexSlots = new Map<string, ProjectIndexSlot>();
 
   async function resolveProjectRoot(projectId: string): Promise<string> {
@@ -120,18 +127,18 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
   async function readVisibleEntries(
     directoryPath: string,
     includeEntry: FileTreeEntryFilter,
-    maximumEntries = Number.POSITIVE_INFINITY,
+    shouldStop: (entryCount: number) => boolean = () => false,
   ): Promise<Array<{ name: string; type: FileTreeNode['type'] }>> {
     const entries: Array<{ name: string; type: FileTreeNode['type'] }> = [];
     for await (const entry of fileSystem.openDirectory(directoryPath)) {
+      if (shouldStop(entries.length)) {
+        break;
+      }
       const isDirectory = entry.isDirectory();
       if (!includeEntry(path.join(directoryPath, entry.name), isDirectory)) {
         continue;
       }
       entries.push({ name: entry.name, type: isDirectory ? 'directory' : 'file' });
-      if (entries.length >= maximumEntries) {
-        break;
-      }
     }
     return entries;
   }
@@ -180,25 +187,34 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
 
   /**
    * Walks the project breadth first into `index`, so what is known early on is
-   * the part closest to the project root.
+   * the part closest to the project root. Each folder's entries go in by name,
+   * which keeps the order of equal matches the same on every machine.
    */
-  async function walkProject(projectRoot: string, index: ProjectFileIndex): Promise<FileTreeSearchCoverage> {
-    const deadline = Date.now() + MAXIMUM_INDEXING_MS;
+  async function walkProject(
+    projectRoot: string,
+    index: ProjectFileIndex,
+    shouldStop: () => boolean,
+  ): Promise<FileTreeSearchCoverage> {
     const includeEntry = await readEntryFilter(projectRoot);
     let level = [''];
 
     while (level.length > 0) {
       const nextLevel: string[] = [];
       for (let start = 0; start < level.length; start += DIRECTORY_READ_BATCH) {
-        if (Date.now() > deadline) {
+        if (shouldStop()) {
           return 'capped';
         }
         const directories = level.slice(start, start + DIRECTORY_READ_BATCH);
         const listings = await Promise.all(directories.map(async (relativeDirectory) => {
           const directoryPath = path.join(projectRoot, relativeDirectory);
           try {
-            // One more than the cap, so a single oversized folder still reads as capped.
-            return await readVisibleEntries(directoryPath, includeEntry, maximumIndexedEntries + 1);
+            const listing = await readVisibleEntries(
+              directoryPath,
+              includeEntry,
+              // One more than the cap, so a single oversized folder still reads as capped.
+              (entryCount) => entryCount > maximumIndexedEntries || shouldStop(),
+            );
+            return listing.sort((left, right) => compareNames(left.name, right.name));
           } catch (error) {
             // Folders come and go, or refuse access, while the walk runs.
             if (!['EACCES', 'EPERM', 'ENOENT'].includes(readErrorCode(error) ?? '')) {
@@ -225,21 +241,52 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
       level = nextLevel;
     }
 
-    return 'complete';
+    return shouldStop() ? 'capped' : 'complete';
   }
 
   function startIndexing(projectRoot: string, slot: ProjectIndexSlot): void {
     const index: ProjectFileIndex = { entries: [], coverage: 'indexing', freshUntil: 0 };
     const startedAt = Date.now();
-    const done = walkProject(projectRoot, index).then((coverage) => {
+    const isAbandoned = () => Date.now() - slot.lastUsedAt > walkAbandonedMs;
+    const shouldStop = () => Date.now() - startedAt > MAXIMUM_INDEXING_MS || isAbandoned();
+
+    const done = walkProject(projectRoot, index, shouldStop).then((coverage) => {
+      const isOutdated = slot.building?.isOutdated;
+      slot.building = null;
+      if (coverage === 'capped' && isAbandoned()) {
+        // Cut short because nobody waited, not because the project is too large.
+        return;
+      }
       const finishedAt = Date.now();
       index.coverage = coverage;
-      index.freshUntil = finishedAt
+      index.freshUntil = isOutdated ? 0 : finishedAt
         + Math.max(MINIMUM_INDEX_FRESH_MS, (finishedAt - startedAt) * INDEX_FRESH_BUILD_TIMES);
       slot.finished = index;
-      slot.building = null;
     });
-    slot.building = { index, done };
+    slot.building = { index, done, isOutdated: false };
+  }
+
+  /** The project's slot, as the most recently used one; the least recently used ones over the limit go. */
+  function touchIndexSlot(projectRoot: string): ProjectIndexSlot {
+    const slot = indexSlots.get(projectRoot)
+      ?? { finished: null, building: null, lastUsedAt: 0, dropTimer: null };
+    slot.lastUsedAt = Date.now();
+    if (slot.dropTimer) {
+      clearTimeout(slot.dropTimer);
+    }
+    slot.dropTimer = setTimeout(() => indexSlots.delete(projectRoot), INDEX_KEPT_MS);
+    slot.dropTimer.unref();
+
+    indexSlots.delete(projectRoot);
+    indexSlots.set(projectRoot, slot);
+    for (const [otherRoot, otherSlot] of indexSlots) {
+      if (indexSlots.size <= MAXIMUM_KEPT_INDEXES) {
+        break;
+      }
+      clearTimeout(otherSlot.dropTimer ?? undefined);
+      indexSlots.delete(otherRoot);
+    }
+    return slot;
   }
 
   /**
@@ -251,17 +298,11 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
     projectRoot: string,
     refresh = false,
   ): Promise<Pick<ProjectFileIndex, 'entries' | 'coverage'>> {
-    let slot = indexSlots.get(projectRoot);
-    if (!slot) {
-      slot = { finished: null, building: null, dropTimer: null };
-      indexSlots.set(projectRoot, slot);
-    }
-    if (slot.dropTimer) {
-      clearTimeout(slot.dropTimer);
-    }
-    slot.dropTimer = setTimeout(() => indexSlots.delete(projectRoot), INDEX_KEPT_MS);
-    slot.dropTimer.unref();
+    const slot = touchIndexSlot(projectRoot);
 
+    if (slot.building && refresh) {
+      slot.building.isOutdated = true;
+    }
     if (!slot.building && (refresh || !slot.finished || Date.now() >= slot.finished.freshUntil)) {
       startIndexing(projectRoot, slot);
     }
@@ -274,8 +315,11 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
       });
       await Promise.race([building.done, waited]);
       clearTimeout(waitTimer);
-      if (slot.building) {
+      if (slot.building || !slot.finished) {
         return { entries: (slot.finished ?? building.index).entries, coverage: 'indexing' };
+      }
+      if (building.isOutdated) {
+        return readProjectIndex(projectRoot);
       }
     }
     return slot.finished as ProjectFileIndex;
@@ -391,10 +435,19 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
         }
       }
 
-      const { entries } = await readProjectIndex(projectRoot);
-      const files = entries.filter((entry) => entry.type === 'file');
-      const found = files.find((entry) => entry.relativePath.endsWith(`/${target}`))
-        ?? files.find((entry) => baseName(entry.relativePath) === baseName(target));
+      const findFile = (entries: IndexedEntry[], isMatch: (relativePath: string) => boolean) => (
+        entries.find((entry) => entry.type === 'file' && isMatch(entry.relativePath))
+      );
+      const isPathEnd = (relativePath: string) => relativePath.endsWith(`/${target}`);
+      let index = await readProjectIndex(projectRoot);
+      let found = findFile(index.entries, isPathEnd);
+      // Only the whole project can tell that no path fits better, so a file that
+      // merely has the same name is taken last.
+      while (!found && index.coverage === 'indexing') {
+        index = await readProjectIndex(projectRoot);
+        found = findFile(index.entries, isPathEnd);
+      }
+      found ??= findFile(index.entries, (relativePath) => baseName(relativePath) === baseName(target));
       return { path: found ? path.join(projectRoot, found.relativePath) : null };
     },
   };

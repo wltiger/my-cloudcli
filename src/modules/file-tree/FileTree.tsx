@@ -14,7 +14,7 @@ import { useFileTreeViewMode } from '@/modules/file-tree/hooks/useFileTreeViewMo
 import { useFileTreeUpload } from '@/modules/file-tree/hooks/useFileTreeUpload';
 import type { DirectoryRevealRequest, FileTreeImageSelection, FileTreeNode,Project } from '@/shared/types';
 import { collectExpandedDirectoryPaths, formatFileSize, formatRelativeTime, isImageFile } from '@/modules/file-tree/utils/fileTreeUtils';
-import { directoryRevealPaths, hasReadDirectory } from '@/modules/file-tree/utils/revealDirectory';
+import { directoryRevealPaths } from '@/modules/file-tree/utils/revealDirectory';
 import { ScrollArea, Input } from '@/shared/ui';
 import FileTreeBody from '@/modules/file-tree/FileTreeBody';
 import FileTreeDetailedColumns from '@/modules/file-tree/FileTreeDetailedColumns';
@@ -31,6 +31,14 @@ type FileTreeProps = {
   // expanded so the folder is visible without hunting through the tree.
   revealDirectory?: DirectoryRevealRequest | null;
 };
+
+/** Whether the last of the `paths` found for an in-chat `reference` is the folder it names. */
+function reachesDirectory(paths: string[], reference: string): boolean {
+  const normalize = (value: string) => value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  const target = normalize(reference);
+  const reached = normalize(paths[paths.length - 1] ?? '');
+  return reached === target || reached.endsWith(`/${target}`);
+}
 
 /** Exported through the file-tree barrel; the project-workspace module renders it as the Files sidebar tab. */
 export default function FileTree({ selectedProject, onFileOpen, revealDirectory }: FileTreeProps) {
@@ -57,7 +65,10 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
 
   const { viewMode, changeViewMode } = useFileTreeViewMode();
   const { showHidden, toggleShowHidden } = useShowHiddenFiles();
+  // Text in the search box; anything but blanks shows matches instead of the project.
   const [searchQuery, setSearchQuery] = useState('');
+  // Counts the refreshes, by hand or after a change made here: the tree and the
+  // search read again whenever it changes.
   const [refreshKey, setRefreshKey] = useState(0);
   const refreshFiles = useCallback(() => setRefreshKey((current) => current + 1), []);
   const { searchTree, searchNotice } = useFileTreeServerSearch({
@@ -92,6 +103,8 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
   // The reveal request already served, so a later tree refresh does not fold
   // the folders open again over a collapse the user has since made.
   const revealedRef = useRef<DirectoryRevealRequest | null>(null);
+  // The reveal request the tree was already read again for.
+  const refreshedForRevealRef = useRef<DirectoryRevealRequest | null>(null);
 
   // A search would hide the folder the user just asked for.
   useEffect(() => {
@@ -102,21 +115,30 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
 
   // Expand every ancestor between the project root and the requested folder.
   // Each level is read once the one above it is open, so this runs again
-  // whenever `files` grows, until the last folder it can reach has been read.
+  // whenever `files` changes, until the folder is there or the user opens or
+  // closes one themselves.
   useEffect(() => {
     const projectRoot = selectedProject?.path || selectedProject?.fullPath;
-    if (!revealDirectory || !projectRoot || searchTree || revealedRef.current === revealDirectory) {
+    if (
+      !revealDirectory || !projectRoot || searchTree || files.length === 0
+      || revealedRef.current === revealDirectory
+    ) {
       return;
     }
     const paths = directoryRevealPaths(files, projectRoot, revealDirectory.path);
-    if (paths.length === 0) {
-      return;
-    }
-    if (hasReadDirectory(files, paths[paths.length - 1])) {
+    if (reachesDirectory(paths, revealDirectory.path)) {
       revealedRef.current = revealDirectory;
+    } else if (refreshedForRevealRef.current !== revealDirectory) {
+      // An agent often names a folder it has just made, which a tree read
+      // before that does not know yet.
+      refreshedForRevealRef.current = revealDirectory;
+      refreshFiles();
     }
     expandDirectories(paths);
-  }, [revealDirectory, selectedProject?.path, selectedProject?.fullPath, expandDirectories, files, searchTree]);
+  }, [
+    revealDirectory, selectedProject?.path, selectedProject?.fullPath,
+    expandDirectories, files, refreshFiles, searchTree,
+  ]);
 
   // File operations
   const operations = useFileTreeOperations({
@@ -182,6 +204,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
   const handleItemClick = useCallback(
     (item: FileTreeNode) => {
       if (item.type === 'directory') {
+        revealedRef.current = revealDirectory ?? null;
         toggleDirectory(item.path);
         return;
       }
@@ -200,7 +223,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
 
       onFileOpen?.(item.path);
     },
-    [onFileOpen, selectedProject, toggleDirectory],
+    [onFileOpen, revealDirectory, selectedProject, toggleDirectory],
   );
 
   const formatRelativeTimeLabel = useCallback(
@@ -257,7 +280,10 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
         onNewFile={() => operations.handleStartCreate('', 'file')}
         onNewFolder={() => operations.handleStartCreate('', 'directory')}
         onRefresh={refreshFiles}
-        onCollapseAll={collapseAll}
+        onCollapseAll={() => {
+          revealedRef.current = revealDirectory ?? null;
+          collapseAll();
+        }}
         showHidden={showHidden}
         onToggleShowHidden={toggleShowHidden}
         loading={refreshing}

@@ -12,6 +12,7 @@ function readStored(): boolean {
 
 /** Whether the Files tab also lists hidden and ignored entries; remembered per browser. Used by FileTree. */
 export function useShowHiddenFiles(): { showHidden: boolean; toggleShowHidden: () => void } {
+  // Read from storage once; every later change goes through the toggle below.
   const [showHidden, setShowHidden] = useState(readStored);
 
   const toggleShowHidden = useCallback(() => {

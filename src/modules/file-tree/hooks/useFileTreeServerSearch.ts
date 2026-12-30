@@ -29,7 +29,7 @@ export function useFileTreeServerSearch({
   onError,
 }: UseFileTreeServerSearchArgs): UseFileTreeServerSearchResult {
   const query = searchQuery.trim();
-  const result = useProjectFileSearch({
+  const { result } = useProjectFileSearch({
     projectId: query ? projectId : undefined,
     query,
     match: 'name',

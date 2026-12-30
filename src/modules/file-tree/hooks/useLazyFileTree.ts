@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/shared/api';
+import { api, readApiJson } from '@/shared/api';
 import type { FileTreeNode } from '@/shared/types';
-import { readFileTreeResponse } from '@/modules/file-tree/utils/fileTreeResponse';
 
 /** Key of the project root among the loaded folders; every other key is a folder's absolute path. */
 const ROOT = '';
@@ -81,6 +80,8 @@ export function useLazyFileTree({
   refreshKey,
   onDirectoryError,
 }: UseLazyFileTreeArgs): UseLazyFileTreeResult {
+  // Everything read so far, kept with its project so that nothing of the last
+  // project shows, or is read again, after a switch.
   const [loadedProject, setLoadedProject] = useState<LoadedProject>({
     projectId,
     directories: NOTHING_LOADED,
@@ -88,6 +89,7 @@ export function useLazyFileTree({
   });
   const isCurrentProject = loadedProject.projectId === projectId;
   const directories = isCurrentProject ? loadedProject.directories : NOTHING_LOADED;
+  // A re-read keeps the tree on screen, unlike the first read; this turns the refresh icon.
   const [refreshing, setRefreshing] = useState(false);
   // The latest read of each folder. A newer one aborts it, so an older
   // response can never replace a newer list.
@@ -130,7 +132,7 @@ export function useLazyFileTree({
     let failure: string | null = null;
     try {
       const response = await api.listDirectory(projectId, directoryPath, showHidden, { signal: controller.signal });
-      ({ entries } = await readFileTreeResponse<{ entries: FileTreeNode[] }>(response));
+      ({ entries } = await readApiJson<{ entries: FileTreeNode[] }>(response));
     } catch (caughtError) {
       failure = (caughtError as Error).message;
     }
@@ -164,6 +166,10 @@ export function useLazyFileTree({
   useEffect(() => {
     let isActive = true;
     const { loaded, missing } = openDirectoriesRef.current;
+    // Also drops what is still being read for a folder closed meanwhile, which
+    // may have been asked for with the other hidden-files setting.
+    requestsRef.current.forEach((controller) => controller.abort());
+    requestsRef.current.clear();
     updateDirectories((current) => new Map(
       [...current].filter(([directoryPath]) => directoryPath === ROOT || loaded.includes(directoryPath)),
     ));

@@ -4,6 +4,7 @@ import {
   managedClaudeSettingsPath,
   readClaudeSettingsFile,
 } from '@/modules/providers/services/claude-settings-file.service.js';
+import { stripModelVariant } from '@/modules/providers/services/custom-model-endpoint.js';
 import type { AnyRecord, ProviderModelOption } from '@/shared/types.js';
 import { readStringArray, resolveClaudeUserSettingsPath } from '@/shared/utils.js';
 
@@ -233,6 +234,7 @@ export const claudeModelRestrictionsService = {
         : versionEntries.some((entry) => versionIsAllowed(model.version, entry.version, restrictions.match));
     };
 
-    return options.filter((option) => isAllowed(option.value));
+    // Judged by the name that is sent: a copy of a model is as restricted as the model.
+    return options.filter((option) => isAllowed(stripModelVariant(option.value)));
   },
 };

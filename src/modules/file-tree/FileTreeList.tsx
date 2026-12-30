@@ -64,7 +64,7 @@ export default function FileTreeList({
 }: FileTreeListProps) {
   return (
     <div>
-      <WindowedRows items={items} renderRow={(item) => (
+      <WindowedRows items={items} expandedDirs={expandedDirs} renderRow={(item) => (
         <FileTreeNode
           key={item.path}
           item={item}

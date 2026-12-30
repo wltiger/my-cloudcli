@@ -25,10 +25,9 @@ import {
 } from "@/shared/ui";
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
-import ModelPresets, { ModelPresetGroup, type ModelPresetRow } from '@/modules/chat/transcript/ModelPresets';
+import ModelPresets, { ModelPresetGroup } from '@/modules/chat/transcript/ModelPresets';
 import { useModelPresets } from '@/modules/chat/hooks/useModelPresets';
-import { prettifyModelLabel } from '@/modules/chat/utils/modelLabel';
-import { findPresetProblem, isSamePreset, type ModelPreset } from '@/modules/chat/utils/modelPresets';
+import type { ModelPreset } from '@/modules/chat/utils/modelPresets';
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 
@@ -200,27 +199,12 @@ export default function ProviderSelectionEmptyState({
     [setProvider, setProviderModel, setPickerOpen, textareaRef],
   );
 
-  const { presets, isSaved, toggle, remove, move } = useModelPresets();
-  const currentPreset: ModelPreset = {
-    provider, model: currentModel, effort: currentEffort, label: currentModelLabel,
-  };
-  const isCurrentSaved = isSaved(currentPreset);
-  const presetRows = !onApplyModelPreset ? [] : presets.map<ModelPresetRow>((preset) => {
-    const catalog = providerModelCatalog[preset.provider];
-    const option = catalog?.OPTIONS.find((entry) => entry.value === preset.model);
-    return {
-      preset,
-      key: `${preset.provider}:${preset.model}:${preset.effort}`,
-      modelLabel: option?.label || preset.label || prettifyModelLabel(preset.model) || preset.model,
-      effortLabel: preset.effort === DEFAULT_EFFORT_VALUE ? "" : preset.effort,
-      isCurrent: isSamePreset(preset, currentPreset),
-      problem: findPresetProblem(
-        preset,
-        catalog,
-        !isCheckingConnections && !providerAuthStatus[preset.provider]?.authenticated,
-      ),
-    };
+  const presets = useModelPresets({
+    current: { provider, model: currentModel, effort: currentEffort, label: currentModelLabel },
+    catalogs: providerModelCatalog,
+    authStatus: providerAuthStatus,
   });
+  const presetRows = onApplyModelPreset ? presets.rows : [];
 
   const handlePresetSelect = (preset: ModelPreset) => {
     setProvider(preset.provider);
@@ -275,8 +259,8 @@ export default function ProviderSelectionEmptyState({
                       <span className="truncate text-xs text-foreground">
                         {currentModelLabel}
                       </span>
-                      {currentEffort !== DEFAULT_EFFORT_VALUE && (
-                        <span className="shrink-0 text-xs text-muted-foreground">· {currentEffort}</span>
+                      {presets.currentEffortLabel && (
+                        <span className="shrink-0 text-xs text-muted-foreground">· {presets.currentEffortLabel}</span>
                       )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -295,13 +279,13 @@ export default function ProviderSelectionEmptyState({
               <button
                 type="button"
                 disabled={!currentModel}
-                onClick={() => toggle(currentPreset)}
-                aria-pressed={isCurrentSaved}
-                aria-label={isCurrentSaved ? t("modelPresets.unsave") : t("modelPresets.save")}
-                title={isCurrentSaved ? t("modelPresets.unsave") : t("modelPresets.save")}
+                onClick={presets.toggleCurrent}
+                aria-pressed={presets.isCurrentSaved}
+                aria-label={presets.isCurrentSaved ? t("modelPresets.unsave") : t("modelPresets.save")}
+                title={presets.isCurrentSaved ? t("modelPresets.unsave") : t("modelPresets.save")}
                 className="absolute right-8 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
               >
-                <Star className={isCurrentSaved ? "h-4 w-4 fill-amber-400 text-amber-500" : "h-4 w-4"} />
+                <Star className={presets.isCurrentSaved ? "h-4 w-4 fill-amber-400 text-amber-500" : "h-4 w-4"} />
               </button>
             )}
             </div>
@@ -392,7 +376,7 @@ export default function ProviderSelectionEmptyState({
             </DialogContent>
           </Dialog>
 
-          <ModelPresets rows={presetRows} onSelect={handlePresetSelect} onMove={move} onRemove={remove} />
+          <ModelPresets rows={presetRows} onSelect={handlePresetSelect} onMove={presets.move} onRemove={presets.remove} />
 
           <p className="mt-4 text-center text-sm text-muted-foreground/70">
             {

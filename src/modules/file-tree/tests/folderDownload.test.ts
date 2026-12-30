@@ -22,7 +22,8 @@ const listDirectory = vi.fn(async (_projectId: string, path: string, _showHidden
 const downloadBlob = vi.fn();
 const showToast = vi.fn();
 
-vi.mock('@/shared/api', () => ({
+vi.mock('@/shared/api', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   api: {
     listDirectory,
     readFileBlob: async (_projectId: string, path: string) => ({

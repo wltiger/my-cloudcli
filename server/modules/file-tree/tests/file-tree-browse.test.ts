@@ -30,6 +30,7 @@ function createStats(directory: boolean): FileTreeStats {
 function createFixture(root: FakeFolder, options: {
   maximumIndexedEntries?: number;
   indexWaitMs?: number;
+  walkAbandonedMs?: number;
   realpath?: (candidatePath: string) => string;
   beforeRead?: (directoryPath: string) => Promise<void>;
 } = {}) {
@@ -86,6 +87,7 @@ function createFixture(root: FakeFolder, options: {
       logger: { error: () => undefined },
       maximumIndexedEntries: options.maximumIndexedEntries,
       indexWaitMs: options.indexWaitMs,
+      walkAbandonedMs: options.walkAbandonedMs,
     }),
   };
 }
@@ -197,7 +199,7 @@ test('searchFiles by name matches folders; by path matches only files, name hits
 
   assert.deepEqual(
     relativePaths((await search(service, 'chat')).entries),
-    ['chat.md', 'chat', 'chat/tests/chat.test.ts'],
+    ['chat', 'chat.md', 'chat/tests/chat.test.ts'],
   );
   assert.deepEqual(
     relativePaths((await search(service, 'chat', 'path')).entries),
@@ -237,6 +239,45 @@ test('searchFiles answers from the part already walked while a slow walk goes on
   const complete = await search(service, 'match');
   assert.deepEqual(relativePaths(complete.entries), ['match-top.ts', 'slow/match-deep.ts']);
   assert.equal(complete.coverage, 'complete');
+});
+
+test('a refresh during a walk is not lost: the project is walked again after it', async () => {
+  const project: FakeFolder = { 'match-a.ts': '', slow: {} };
+  let releaseSlowFolder = (): void => undefined;
+  const slowFolder = new Promise<void>((resolve) => { releaseSlowFolder = resolve; });
+  const { service } = createFixture(project, {
+    indexWaitMs: 20,
+    beforeRead: (directoryPath) => (directoryPath.endsWith('slow') ? slowFolder : Promise.resolve()),
+  });
+  assert.equal((await search(service, 'match')).coverage, 'indexing');
+
+  // The walk has passed the root already when this file appears there.
+  project['match-b.ts'] = '';
+  const refreshed = service.searchFiles({
+    projectId: 'project-1', query: 'match', match: 'name', limit: 50, refresh: true,
+  });
+  releaseSlowFolder();
+  assert.deepEqual(relativePaths((await refreshed).entries), ['match-a.ts', 'match-b.ts']);
+});
+
+test('a walk nobody waits for any more is given up, and starts over when asked again', async () => {
+  let isSlow = true;
+  const { service, readDirectories } = createFixture({ a: { b: { c: { 'deep.ts': '' } } } }, {
+    indexWaitMs: 5,
+    walkAbandonedMs: 40,
+    beforeRead: () => new Promise((resolve) => { setTimeout(resolve, isSlow ? 30 : 0); }),
+  });
+  assert.equal((await search(service, 'deep')).coverage, 'indexing');
+  await new Promise((resolve) => { setTimeout(resolve, 200); });
+  assert.ok(!readDirectories.some((directory) => directory.endsWith('c')), 'the rest of the project was not read');
+
+  isSlow = false;
+  let result = await search(service, 'deep');
+  while (result.coverage === 'indexing') {
+    result = await search(service, 'deep');
+  }
+  assert.deepEqual(relativePaths(result.entries), ['a/b/c/deep.ts']);
+  assert.equal(result.coverage, 'complete');
 });
 
 test('searches close together share one walk', async () => {
@@ -281,6 +322,23 @@ test('resolveFileReference finds exact, partial and bare references', async () =
   assert.equal(await resolve('bar.ts'), 'src/utils/bar.ts');
   assert.equal(await resolve('../elsewhere/bar.ts'), 'src/utils/bar.ts');
   assert.equal(await resolve('missing.ts'), null);
+});
+
+test('resolveFileReference waits for the whole project before it settles for the same name', async () => {
+  const { service } = createFixture({
+    'foo.ts': '',
+    a: { 'foo.ts': '' },
+    lib: { deep: { utils: { 'foo.ts': '' } } },
+  }, {
+    indexWaitMs: 5,
+    beforeRead: () => new Promise((resolve) => { setTimeout(resolve, 15); }),
+  });
+  const resolve = async (reference: string) => (
+    (await service.resolveFileReference({ projectId: 'project-1', reference })).path
+  );
+
+  assert.equal(await resolve('utils/foo.ts'), path.join(PROJECT_ROOT, 'lib/deep/utils/foo.ts'));
+  assert.equal(await resolve('nowhere/foo.ts'), path.join(PROJECT_ROOT, 'foo.ts'));
 });
 
 test('browse routes parse the query and map service errors', async () => {

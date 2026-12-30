@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-import { render, screen, waitFor } from '@testing-library/react';
-import { test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, test, vi } from 'vitest';
 
 import type { Project } from '@/shared/types';
 
@@ -24,7 +24,8 @@ const directories: Record<string, unknown[]> = {
   [`${ROOT}/decisions/old`]: [{ type: 'file', name: '0000-draft.md', path: `${ROOT}/decisions/old/0000-draft.md` }],
 };
 
-vi.mock('@/shared/api', () => ({
+vi.mock('@/shared/api', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   api: {
     listDirectory: async (_projectId: string, path: string) => ({
       ok: true,
@@ -32,6 +33,8 @@ vi.mock('@/shared/api', () => ({
     }),
   },
 }));
+
+afterEach(cleanup);
 
 const { default: FileTree } = await import('@/modules/file-tree/FileTree');
 
@@ -49,6 +52,23 @@ test('a nested reference opens every folder on the way, each read in turn', asyn
   render(<FileTree selectedProject={project} revealDirectory={{ path: 'decisions/old/' }} />);
 
   await waitFor(() => assert.ok(screen.getByText('0000-draft.md')));
+});
+
+test('a folder made after its parent was read is found and opened', async () => {
+  const view = render(<FileTree selectedProject={project} revealDirectory={null} />);
+  fireEvent.click(await screen.findByText('decisions'));
+  await waitFor(() => assert.ok(screen.getByText('0001-first.md')));
+
+  const before = directories[`${ROOT}/decisions`];
+  directories[`${ROOT}/decisions`] = [{ type: 'directory', name: 'fresh', path: `${ROOT}/decisions/fresh` }, ...before];
+  directories[`${ROOT}/decisions/fresh`] = [{ type: 'file', name: 'new.md', path: `${ROOT}/decisions/fresh/new.md` }];
+  view.rerender(<FileTree selectedProject={project} revealDirectory={{ path: 'decisions/fresh/' }} />);
+  await waitFor(() => assert.ok(screen.getByText('new.md')));
+
+  // Served: closing it again is the user's word.
+  fireEvent.click(screen.getByText('fresh'));
+  await waitFor(() => assert.ok(!screen.queryByText('new.md')));
+  directories[`${ROOT}/decisions`] = before;
 });
 
 test('a folder nobody asked for stays closed', async () => {

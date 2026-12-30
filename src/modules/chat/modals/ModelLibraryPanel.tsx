@@ -81,6 +81,7 @@ export default function ModelLibraryPanel({
   // Effort levels ticked in the form; they become the custom model's declared
   // levels, which is what makes the composer offer Reasoning for it.
   const [effortLevels, setEffortLevels] = useState<string[]>([]);
+  // The level "Default" should stand for; empty, or no longer ticked, means automatic.
   const [defaultEffort, setDefaultEffort] = useState('');
   const formRef = useRef<HTMLFormElement>(null);
   const [saving, setSaving] = useState(false);
@@ -126,6 +127,7 @@ export default function ModelLibraryPanel({
   // providers this machine has connected (OpenCode). Empty for providers
   // without effort support, which hides the section entirely.
   const providerEffortLevels = providerModelCatalog[selectedProvider]?.EFFORT_LEVELS ?? [];
+  const selectedEffortLevels = providerEffortLevels.filter((level) => effortLevels.includes(level));
   const selectedProviderLabel = PROVIDERS.find((entry) => entry.id === selectedProvider)?.label;
   const customModelsOnly = providerModelCatalog[selectedProvider]?.CUSTOM_MODELS_ONLY === true;
   // The server only hides the built-ins while a custom model that is on exists.
@@ -238,12 +240,13 @@ export default function ModelLibraryPanel({
       return undefined;
     }
 
-    const values = providerEffortLevels.filter((level) => effortLevels.includes(level));
-    if (values.length === 0) {
+    if (selectedEffortLevels.length === 0) {
       return null;
     }
 
-    return values.includes(defaultEffort) ? { values, default: defaultEffort } : { values };
+    return selectedEffortLevels.includes(defaultEffort)
+      ? { values: selectedEffortLevels, default: defaultEffort }
+      : { values: selectedEffortLevels };
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -455,10 +458,10 @@ export default function ModelLibraryPanel({
               <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
                 {t('chat:modelLibrary.effortLevelsHint')}
               </p>
-              {effortLevels.length > 0 && (
+              {selectedEffortLevels.length > 0 && (
                 <DefaultEffortField
-                  levels={providerEffortLevels.filter((level) => effortLevels.includes(level))}
-                  value={effortLevels.includes(defaultEffort) ? defaultEffort : ''}
+                  levels={selectedEffortLevels}
+                  value={selectedEffortLevels.includes(defaultEffort) ? defaultEffort : ''}
                   onChange={setDefaultEffort}
                 />
               )}

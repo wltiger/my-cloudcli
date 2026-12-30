@@ -20,6 +20,7 @@ export function useCustomModelArrangement(
   applyCatalog: ProviderModelActions['applyCatalog'],
 ): UseCustomModelArrangementResult {
   const { t } = useTranslation('chat');
+  // Blocks the next change until the catalog it has to start from is here.
   const [arranging, setArranging] = useState(false);
   // Kept with its provider: a failure must not show under another tab.
   const [failure, setFailure] = useState<{ provider: LLMProvider; message: string } | null>(null);

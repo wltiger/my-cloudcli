@@ -10,9 +10,9 @@ export type FileResult = {
 const MAX_FILES = 500;
 const TYPING_PAUSE_MS = 150;
 
-/** The project files matching the palette's search text, or the first ones while it is empty. */
+/** The project files matching the palette's search text, or the first ones while it is empty. Used by CommandPalette. */
 export function useFilesSource(projectId: string | undefined, query: string, enabled: boolean): FileResult[] {
-  const result = useProjectFileSearch({
+  const { result } = useProjectFileSearch({
     projectId: enabled ? projectId : undefined,
     query: query.trim(),
     match: 'path',

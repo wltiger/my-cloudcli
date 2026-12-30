@@ -1,4 +1,5 @@
 import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
+import { api, readApiJson } from '@/shared/api';
 import { readUserPreference, writeUserPreference } from '@/shared/userSettings';
 import type { LLMProvider, ProviderModelsDefinition } from '@/shared/types';
 
@@ -23,28 +24,55 @@ const isModelPreset = (value: unknown): value is ModelPreset => {
     && typeof preset.effort === 'string';
 };
 
-/** The saved presets in the user's order, from the raw preference value. */
+/** The saved presets in the user's order, from the raw preference value. Used here and by `useModelPresets`. */
 export const parseModelPresets = (stored: unknown): ModelPreset[] => (
   Array.isArray(stored) ? stored.filter(isModelPreset) : []
 );
-
-export const saveModelPresets = (presets: ModelPreset[]): void => writeUserPreference('modelPresets', presets);
 
 export const isSamePreset = (left: ModelPreset, right: ModelPreset): boolean => (
   left.provider === right.provider && left.model === right.model && left.effort === right.effort
 );
 
-/** Keeps presets on a custom model whose id was edited in the model library. */
-export function renameModelInPresets(provider: LLMProvider, previousId: string, nextId: string): void {
-  const presets = parseModelPresets(readUserPreference<unknown>('modelPresets', []));
-  if (previousId !== nextId && presets.some((preset) => preset.provider === provider && preset.model === previousId)) {
-    saveModelPresets(presets.map((preset) => (
-      preset.provider === provider && preset.model === previousId ? { ...preset, model: nextId } : preset
-    )));
-  }
+/** One change at a time, so the second of two quick taps builds on the first. */
+let lastUpdate: Promise<void> = Promise.resolve();
+
+/**
+ * Applies one change to the presets the server holds now. The list is stored as
+ * a whole, and this page's copy can be hours old: writing that copy back would
+ * undo what another device saved in the meantime. Used by `useModelPresets` and,
+ * after a model id was edited, by `useChatProviderState`.
+ */
+export function updateModelPresets(change: (current: ModelPreset[]) => ModelPreset[]): Promise<void> {
+  lastUpdate = lastUpdate.then(async () => {
+    let current = parseModelPresets(readUserPreference<unknown>('modelPresets', []));
+    try {
+      const body = await readApiJson<{ preferences?: { modelPresets?: unknown } }>(await api.user.preferences());
+      current = parseModelPresets(body.preferences?.modelPresets);
+      const next = change(current);
+      await api.user.savePreferences({ modelPresets: next });
+      writeUserPreference('modelPresets', next);
+    } catch {
+      // Without the server the change is kept like any other preference: on this
+      // device, and sent with the next write that gets through.
+      writeUserPreference('modelPresets', change(current));
+    }
+  });
+  return lastUpdate;
 }
 
-/** `null` when the preset can be used, also while its provider's catalog has not loaded yet. */
+/** Keeps presets on a custom model whose id was edited in the model library. Used by `useChatProviderState`. */
+export function renameModelInPresets(provider: LLMProvider, previousId: string, nextId: string): void {
+  const usesModel = (preset: ModelPreset) => preset.provider === provider && preset.model === previousId;
+  if (previousId === nextId || !parseModelPresets(readUserPreference<unknown>('modelPresets', [])).some(usesModel)) {
+    return;
+  }
+  void updateModelPresets((presets) => presets
+    .map((preset) => (usesModel(preset) ? { ...preset, model: nextId } : preset))
+    // A preset may have been waiting under the new id already.
+    .filter((preset, index, all) => all.findIndex((entry) => isSamePreset(entry, preset)) === index));
+}
+
+/** `null` when the preset can be used, also while its provider's catalog has not loaded yet. Used by `useModelPresets`. */
 export function findPresetProblem(
   preset: ModelPreset,
   catalog: ProviderModelsDefinition | undefined,

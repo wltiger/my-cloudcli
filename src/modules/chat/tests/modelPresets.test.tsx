@@ -8,9 +8,11 @@ import { readUserPreference, resetUserPreferences, writeUserPreference } from '@
 
 import '@/modules/i18n';
 
-const { authStatus, okJson } = vi.hoisted(() => ({
+const { authStatus, okJson, server } = vi.hoisted(() => ({
   authStatus: { claude: true, codex: true } as Record<string, boolean>,
   okJson: (data: unknown) => ({ ok: true, json: async () => data }),
+  /** What the account has saved, by this page or by another device. */
+  server: { presets: [] as unknown[], isDown: false },
 }));
 
 const CLAUDE: ProviderModelsDefinition = {
@@ -26,11 +28,19 @@ const CODEX: ProviderModelsDefinition = {
   DEFAULT: 'gpt-6',
 };
 
-vi.mock('@/shared/api', () => ({
+vi.mock('@/shared/api', async (importOriginal) => ({
+  ...await importOriginal<Record<string, unknown>>(),
   api: {
     user: {
-      preferences: async () => okJson({ preferences: {} }),
-      savePreferences: async () => okJson({ preferences: {} }),
+      preferences: async () => {
+        if (server.isDown) throw new Error('offline');
+        return okJson({ success: true, preferences: { modelPresets: server.presets } });
+      },
+      savePreferences: async (updates: { modelPresets: unknown[] }) => {
+        if (server.isDown) throw new Error('offline');
+        server.presets = updates.modelPresets;
+        return okJson({ success: true, preferences: {} });
+      },
     },
     providers: {
       models: async (provider: string) => okJson({
@@ -86,11 +96,19 @@ const renderPage = (current: { provider: LLMProvider; model: string; effort: str
 );
 
 const saved = () => readUserPreference<unknown[]>('modelPresets', []);
+const savedBecome = (expected: unknown[]) => waitFor(() => assert.deepEqual(saved(), expected));
+/** Presets this page and the server both know. */
+const havePresets = (presets: unknown[]) => {
+  server.presets = presets;
+  writeUserPreference('modelPresets', presets);
+};
 const list = () => screen.getByRole('region', { name: 'Presets' });
 
 beforeEach(() => {
   localStorage.clear();
   resetUserPreferences();
+  server.presets = [];
+  server.isDown = false;
   setProvider.mockClear();
   onApplyModelPreset.mockClear();
   authStatus.claude = true;
@@ -110,21 +128,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test('the star saves the combination on the card, and takes it out again', () => {
+test('the star saves the combination on the card, and takes it out again', async () => {
   renderPage(translator as never);
   assert.ok(!screen.queryByRole('region', { name: 'Presets' }));
 
   fireEvent.click(screen.getByLabelText('Save this combination as a preset'));
-  assert.deepEqual(saved(), [{ ...translator, label: 'GLM translator' }]);
+  await savedBecome([{ ...translator, label: 'GLM translator' }]);
+  assert.deepEqual(server.presets, saved());
   assert.ok(within(list()).getByText('GLM translator'));
   assert.ok(within(list()).getByText('· max'));
 
   fireEvent.click(screen.getByLabelText('Remove this combination from your presets'));
-  assert.deepEqual(saved(), []);
+  await savedBecome([]);
 });
 
 test('one tap picks agent, model and effort', () => {
-  writeUserPreference('modelPresets', [translator, gpt]);
+  havePresets([translator, gpt]);
   renderPage(translator as never);
 
   fireEvent.click(within(list()).getByText('GPT-6'));
@@ -132,17 +151,17 @@ test('one tap picks agent, model and effort', () => {
   assert.deepEqual(onApplyModelPreset.mock.calls, [[gpt]]);
 });
 
-test('managing puts presets in order and removes them', () => {
-  writeUserPreference('modelPresets', [translator, sonnet, gpt]);
+test('managing puts presets in order and removes them', async () => {
+  havePresets([translator, sonnet, gpt]);
   renderPage(translator as never);
   fireEvent.click(within(list()).getByText('Manage'));
 
   fireEvent.click(screen.getByLabelText('Move GPT-6 · medium to the top'));
-  assert.deepEqual(saved(), [gpt, translator, sonnet]);
+  await savedBecome([gpt, translator, sonnet]);
   fireEvent.click(screen.getByLabelText('Move GPT-6 · medium down'));
-  assert.deepEqual(saved(), [translator, gpt, sonnet]);
+  await savedBecome([translator, gpt, sonnet]);
   fireEvent.click(screen.getByLabelText('Remove GPT-6 · medium'));
-  assert.deepEqual(saved(), [translator, sonnet]);
+  await savedBecome([translator, sonnet]);
 });
 
 test('a preset that cannot be used says why and cannot be tapped, but stays', () => {
@@ -153,7 +172,7 @@ test('a preset that cannot be used says why and cannot be tapped, but stays', ()
     { provider: 'claude', model: 'off', effort: 'default' },
     { provider: 'claude', model: 'sonnet', effort: 'max' },
   ];
-  writeUserPreference('modelPresets', presets);
+  havePresets(presets);
   renderPage(translator as never);
 
   for (const reason of ['Not signed in', 'Model not found', 'Model switched off', 'Level not available']) {
@@ -164,7 +183,7 @@ test('a preset that cannot be used says why and cannot be tapped, but stays', ()
 });
 
 test('the model picker lists the presets first and closes on a pick', async () => {
-  writeUserPreference('modelPresets', [gpt]);
+  havePresets([gpt]);
   renderPage(translator as never);
   fireEvent.click(screen.getByRole('button', { name: /Click to change model/ }));
 
@@ -200,8 +219,32 @@ test('a preset replaces both the model and the effort a new chat takes from its 
   assert.equal(result.current.currentProviderEffort, 'medium');
 });
 
-test('presets follow a custom model whose ID is edited', () => {
-  writeUserPreference('modelPresets', [translator, gpt]);
+test('presets follow a custom model whose ID is edited, without ending up twice', async () => {
+  const waiting = { ...translator, model: 'glm#zh' };
+  havePresets([translator, gpt, waiting]);
   renameModelInPresets('claude', 'glm#translator', 'glm#zh');
-  assert.deepEqual(saved(), [{ ...translator, model: 'glm#zh' }, gpt]);
+  await savedBecome([waiting, gpt]);
+});
+
+test('a change starts from what another device saved meanwhile', async () => {
+  havePresets([gpt]);
+  renderPage(translator as never);
+  server.presets = [gpt, sonnet];
+
+  fireEvent.click(screen.getByLabelText('Save this combination as a preset'));
+  await savedBecome([gpt, sonnet, { ...translator, label: 'GLM translator' }]);
+  assert.deepEqual(server.presets, saved());
+});
+
+test('two quick changes both count, and one made offline is kept on this device', async () => {
+  havePresets([translator, sonnet, gpt]);
+  renderPage(translator as never);
+  fireEvent.click(within(list()).getByText('Manage'));
+  fireEvent.click(screen.getByLabelText('Remove GPT-6 · medium'));
+  fireEvent.click(screen.getByLabelText('Remove Sonnet · Default'));
+  await savedBecome([translator]);
+
+  server.isDown = true;
+  fireEvent.click(screen.getByLabelText('Remove GLM translator · max'));
+  await savedBecome([]);
 });

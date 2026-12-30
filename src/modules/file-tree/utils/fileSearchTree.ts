@@ -15,7 +15,7 @@ function sortTree(nodes: FileTreeNode[]): FileTreeNode[] {
 /**
  * Puts a flat list of search matches back into a tree, with the folders above
  * each match. A matching folder with no match below it has no `children`, so
- * opening it reads its real content.
+ * opening it reads its real content. Used by `useFileTreeServerSearch`.
  */
 export function buildSearchTree(matches: FileSearchResult['entries']): FileTreeNode[] {
   const roots: FileTreeNode[] = [];
