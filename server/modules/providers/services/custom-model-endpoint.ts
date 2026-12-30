@@ -110,7 +110,10 @@ export const assertValidContextWindow = (contextWindow: number | undefined): voi
  */
 export const stripModelVariant = (modelId: string): string => modelId.split('#', 1)[0].trim();
 
-/** Rejects a Claude model id with nothing before the `#`: there would be no name left to send. */
+/**
+ * Rejects a Claude model id with nothing before the `#`: there would be no name
+ * left to send. Used by `provider-models.service.ts` before a model is saved.
+ */
 export const assertValidModelVariant = (provider: LLMProvider, modelId: string): void => {
   if (provider === 'claude' && !stripModelVariant(modelId)) {
     throw new AppError('The model ID needs a name before the "#".', {

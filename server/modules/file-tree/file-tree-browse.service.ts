@@ -435,20 +435,31 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
         }
       }
 
-      const findFile = (entries: IndexedEntry[], isMatch: (relativePath: string) => boolean) => (
-        entries.find((entry) => entry.type === 'file' && isMatch(entry.relativePath))
-      );
-      const isPathEnd = (relativePath: string) => relativePath.endsWith(`/${target}`);
+      /** The first match that still exists: the index can be older than the last move or delete. */
+      const findFile = async (entries: IndexedEntry[], isMatch: (relativePath: string) => boolean) => {
+        for (const entry of entries) {
+          if (entry.type === 'file' && isMatch(entry.relativePath)) {
+            const filePath = path.join(projectRoot, entry.relativePath);
+            const exists = await fileSystem.access(filePath).then(() => true, () => false);
+            if (exists) {
+              return filePath;
+            }
+          }
+        }
+        return null;
+      };
       let index = await readProjectIndex(projectRoot);
-      let found = findFile(index.entries, isPathEnd);
-      // Only the whole project can tell that no path fits better, so a file that
-      // merely has the same name is taken last.
+      let found = await findFile(index.entries, (relativePath) => relativePath.endsWith(`/${target}`));
       while (!found && index.coverage === 'indexing') {
         index = await readProjectIndex(projectRoot);
-        found = findFile(index.entries, isPathEnd);
+        found = await findFile(index.entries, (relativePath) => relativePath.endsWith(`/${target}`));
       }
-      found ??= findFile(index.entries, (relativePath) => baseName(relativePath) === baseName(target));
-      return { path: found ? path.join(projectRoot, found.relativePath) : null };
+      // Only the whole project can tell that no path fits better, so a file that
+      // merely has the same name is taken last, and never from a partial index.
+      if (!found && index.coverage === 'complete') {
+        found = await findFile(index.entries, (relativePath) => baseName(relativePath) === baseName(target));
+      }
+      return { path: found };
     },
   };
 }

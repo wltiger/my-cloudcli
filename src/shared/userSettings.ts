@@ -178,6 +178,18 @@ export function writeUserPreference(key: UserPreferenceKey, value: unknown): voi
   notifyListeners();
 }
 
+/**
+ * Shows a value the server has already stored, without sending it again: a
+ * second, delayed write could undo what another device saved in between. Used by
+ * the chat module's model presets, which are saved right away.
+ */
+export function adoptSavedPreference(key: UserPreferenceKey, value: unknown): void {
+  delete pendingServerWrites[key];
+  preferences = { ...preferences, [key]: value };
+  writeMirror();
+  notifyListeners();
+}
+
 /** Writes several preferences as one change, so listeners re-render once. */
 export function writeUserPreferences(updates: PreferenceRecord): void {
   const changed: PreferenceRecord = {};

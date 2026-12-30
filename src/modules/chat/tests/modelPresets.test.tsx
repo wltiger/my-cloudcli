@@ -226,6 +226,26 @@ test('presets follow a custom model whose ID is edited, without ending up twice'
   await savedBecome([waiting, gpt]);
 });
 
+test('an edited ID also reaches a preset only the server knows yet', async () => {
+  havePresets([]);
+  server.presets = [translator];
+  renameModelInPresets('claude', 'glm#translator', 'glm#zh');
+  await savedBecome([{ ...translator, model: 'glm#zh' }]);
+});
+
+test('a saved change is sent once: no late second write can undo another device', async () => {
+  havePresets([]);
+  renderPage(translator as never);
+  // Lets the write queued by the setup above go out first.
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  fireEvent.click(screen.getByLabelText('Save this combination as a preset'));
+  await waitFor(() => assert.equal(saved().length, 1));
+
+  server.presets = [...server.presets, gpt];
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  assert.equal(server.presets.length, 2);
+});
+
 test('a change starts from what another device saved meanwhile', async () => {
   havePresets([gpt]);
   renderPage(translator as never);

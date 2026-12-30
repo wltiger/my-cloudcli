@@ -13,7 +13,13 @@ import { useShowHiddenFiles } from '@/modules/file-tree/hooks/useShowHiddenFiles
 import { useFileTreeViewMode } from '@/modules/file-tree/hooks/useFileTreeViewMode';
 import { useFileTreeUpload } from '@/modules/file-tree/hooks/useFileTreeUpload';
 import type { DirectoryRevealRequest, FileTreeImageSelection, FileTreeNode,Project } from '@/shared/types';
-import { collectExpandedDirectoryPaths, formatFileSize, formatRelativeTime, isImageFile } from '@/modules/file-tree/utils/fileTreeUtils';
+import {
+  collectExpandedDirectoryPaths,
+  formatFileSize,
+  formatRelativeTime,
+  isImageFile,
+  toProjectRelativePath,
+} from '@/modules/file-tree/utils/fileTreeUtils';
 import { directoryRevealPaths } from '@/modules/file-tree/utils/revealDirectory';
 import { ScrollArea, Input } from '@/shared/ui';
 import FileTreeBody from '@/modules/file-tree/FileTreeBody';
@@ -33,11 +39,9 @@ type FileTreeProps = {
 };
 
 /** Whether the last of the `paths` found for an in-chat `reference` is the folder it names. */
-function reachesDirectory(paths: string[], reference: string): boolean {
-  const normalize = (value: string) => value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-  const target = normalize(reference);
-  const reached = normalize(paths[paths.length - 1] ?? '');
-  return reached === target || reached.endsWith(`/${target}`);
+function reachesDirectory(paths: string[], reference: string, projectRoot: string): boolean {
+  const reached = toProjectRelativePath(paths[paths.length - 1] ?? '', projectRoot);
+  return reached === toProjectRelativePath(reference, projectRoot).replace(/^\.\//, '');
 }
 
 /** Exported through the file-tree barrel; the project-workspace module renders it as the Files sidebar tab. */
@@ -120,13 +124,13 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
   useEffect(() => {
     const projectRoot = selectedProject?.path || selectedProject?.fullPath;
     if (
-      !revealDirectory || !projectRoot || searchTree || files.length === 0
+      !revealDirectory || !projectRoot || searchTree || loading
       || revealedRef.current === revealDirectory
     ) {
       return;
     }
     const paths = directoryRevealPaths(files, projectRoot, revealDirectory.path);
-    if (reachesDirectory(paths, revealDirectory.path)) {
+    if (reachesDirectory(paths, revealDirectory.path, projectRoot)) {
       revealedRef.current = revealDirectory;
     } else if (refreshedForRevealRef.current !== revealDirectory) {
       // An agent often names a folder it has just made, which a tree read
@@ -137,7 +141,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
     expandDirectories(paths);
   }, [
     revealDirectory, selectedProject?.path, selectedProject?.fullPath,
-    expandDirectories, files, refreshFiles, searchTree,
+    expandDirectories, files, loading, refreshFiles, searchTree,
   ]);
 
   // File operations

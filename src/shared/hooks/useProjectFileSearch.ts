@@ -42,14 +42,14 @@ export function useProjectFileSearch({
 }: UseProjectFileSearchArgs): UseProjectFileSearchResult {
   // Kept with its project, so one project's matches never show in another.
   const [found, setFound] = useState<{ projectId: string; result: FileSearchResult } | null>(null);
-  // The query last answered: until it catches up, `found` is about older text.
-  const [answeredQuery, setAnsweredQuery] = useState<string | null>(null);
+  // The search last answered: until it catches up, `found` is about older text.
+  const [answered, setAnswered] = useState<{ projectId: string; query: string } | null>(null);
   const searchedRefreshKeyRef = useRef(refreshKey);
 
   useEffect(() => {
     if (!projectId) {
       setFound(null);
-      setAnsweredQuery(null);
+      setAnswered(null);
       return;
     }
 
@@ -70,13 +70,13 @@ export function useProjectFileSearch({
         }
         searchedRefreshKeyRef.current = refreshKey;
         setFound({ projectId, result });
-        setAnsweredQuery(query);
+        setAnswered({ projectId, query });
         if (result.coverage === 'indexing') {
           timer = setTimeout(() => void search(), STILL_INDEXING_RETRY_MS);
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setAnsweredQuery(query);
+          setAnswered({ projectId, query });
           onError?.((error as Error).message);
         }
       }
@@ -91,6 +91,6 @@ export function useProjectFileSearch({
 
   return {
     result: found && found.projectId === projectId ? found.result : null,
-    isPending: projectId !== undefined && answeredQuery !== query,
+    isPending: projectId !== undefined && (answered?.projectId !== projectId || answered.query !== query),
   };
 }

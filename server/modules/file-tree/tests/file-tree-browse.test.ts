@@ -341,6 +341,20 @@ test('resolveFileReference waits for the whole project before it settles for the
   assert.equal(await resolve('nowhere/foo.ts'), path.join(PROJECT_ROOT, 'foo.ts'));
 });
 
+test('resolveFileReference never settles for a deleted file or for a partial project', async () => {
+  const project: FakeFolder = { old: { utils: { 'foo.ts': '' } }, new: { utils: {} } };
+  const { service } = createFixture(project);
+  const resolve = async (from: FileTreeBrowseServices, reference: string) => (
+    (await from.resolveFileReference({ projectId: 'project-1', reference })).path
+  );
+  assert.equal(await resolve(service, 'utils/foo.ts'), path.join(PROJECT_ROOT, 'old/utils/foo.ts'));
+  delete ((project.old as FakeFolder).utils as FakeFolder)['foo.ts'];
+  assert.equal(await resolve(service, 'utils/foo.ts'), null);
+
+  const capped = createFixture({ 'foo.ts': '', z: { utils: { 'foo.ts': '' } } }, { maximumIndexedEntries: 2 });
+  assert.equal(await resolve(capped.service, 'utils/foo.ts'), null);
+});
+
 test('browse routes parse the query and map service errors', async () => {
   const calls: unknown[] = [];
   const app = express();

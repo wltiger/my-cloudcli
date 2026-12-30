@@ -71,6 +71,25 @@ test('a folder made after its parent was read is found and opened', async () => 
   directories[`${ROOT}/decisions`] = before;
 });
 
+test('a first folder in an empty project, and one named like the project, are found too', async () => {
+  const root = directories[''];
+  directories[''] = [];
+  const view = render(<FileTree selectedProject={project} revealDirectory={null} />);
+  await waitFor(() => assert.ok(screen.getByText(/No files found|noFilesFound/)));
+
+  // The project folder is called `personal` itself.
+  directories[''] = [{ type: 'directory', name: 'personal', path: `${ROOT}/personal` }];
+  directories[`${ROOT}/personal`] = [];
+  view.rerender(<FileTree selectedProject={project} revealDirectory={{ path: 'personal/personal/' }} />);
+  await waitFor(() => assert.ok(screen.getByText('personal')));
+
+  directories[`${ROOT}/personal`] = [{ type: 'directory', name: 'personal', path: `${ROOT}/personal/personal` }];
+  directories[`${ROOT}/personal/personal`] = [{ type: 'file', name: 'inner.md', path: `${ROOT}/personal/personal/inner.md` }];
+  view.rerender(<FileTree selectedProject={project} revealDirectory={{ path: 'personal/personal/' }} />);
+  await waitFor(() => assert.ok(screen.getByText('inner.md')));
+  directories[''] = root;
+});
+
 test('a folder nobody asked for stays closed', async () => {
   render(<FileTree selectedProject={project} revealDirectory={null} />);
 

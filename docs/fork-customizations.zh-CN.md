@@ -846,7 +846,7 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 
 ## 51. 自定义模型可以复制、排序、停用，并设置默认级别
 
-**涉及文件。** *fork 自有：* `server/modules/providers/custom-model-library.routes.ts`、`server/modules/providers/services/custom-model-library.service.ts`（测试 `tests/custom-model-library.test.ts`），在第 25 条的 `custom-model-endpoint.ts` 和 `claude-custom-endpoint.ts` 里的新增部分，以及 `src/modules/chat/` 下的 `modals/CustomModelArrangeControls.tsx`、`modals/DefaultEffortField.tsx`、`modals/ReorderButtons.tsx`、`hooks/useCustomModelArrangement.ts`、`utils/modelVariants.ts`、`utils/moveItem.ts`，测试 `customModelArrangement`。*官方的文件（小改动）：* `provider.routes.ts`（一行 `router.use`）、`provider-models.service.ts`（`mergeCatalog`、`mergeProviderModels`、`normalizeCustomModelInput`）、`repositories/provider-models.ts`（`setCustomProviderModelOrder`）、Claude / Codex / OpenCode 三个 runtime（各一两行）、`ModelLibraryPanel.tsx`、`useChatProviderState.ts`、`CommandResultModal.tsx`、`ProviderSelectionEmptyState.tsx`、两边的 `types.ts`、`api.ts`、`claude-model-restrictions.service.ts`（一行），以及三个官方测试（`customModelEffort`、`customModelsOnly`、`modelLibraryBedrock`）的假对象各加一行。
+**涉及文件。** *fork 自有：* `server/modules/providers/custom-model-library.routes.ts`、`server/modules/providers/services/custom-model-library.service.ts`（测试 `tests/custom-model-library.test.ts`），在第 25 条的 `custom-model-endpoint.ts`、`claude-custom-endpoint.ts` 和测试 `claude-side-question-custom-endpoint.test.ts` 里的新增部分，以及 `src/modules/chat/` 下的 `modals/CustomModelArrangeControls.tsx`、`modals/DefaultEffortField.tsx`、`modals/ReorderButtons.tsx`、`hooks/useCustomModelArrangement.ts`、`utils/modelVariants.ts`、`utils/moveItem.ts`，测试 `customModelArrangement`。*官方的文件（小改动）：* `provider.routes.ts`（一行 `router.use`）、`provider-models.service.ts`（`mergeCatalog`、`mergeProviderModels`、`normalizeCustomModelInput`）、`repositories/provider-models.ts`（`setCustomProviderModelOrder`）、Claude / Codex / OpenCode 三个 runtime（各一两行）、`ModelLibraryPanel.tsx`、`useChatProviderState.ts`、`CommandResultModal.tsx`、`ProviderSelectionEmptyState.tsx`、两边的 `types.ts`、`api.ts`、`claude-model-restrictions.service.ts`（一行），以及三个官方测试（`customModelEffort`、`customModelsOnly`、`modelLibraryBedrock`）的假对象各加一行。
 
 **为什么改。** 维护者有十几个网关模型，还想给同一个模型做几份副本，配不同的系统提示词来微调。原来副本存不了：同一个供应商下模型 ID 不能重复，而这个 ID 又必须是网关认识的名字。
 
@@ -858,7 +858,7 @@ Stop 是能看见的那一半。`chat.abort` 现在接受「run 已结束、但�
 
 ## 52. 常用组合：一次选好 Agent、模型和推理强度
 
-**涉及文件。** *fork 自有：* `src/modules/chat/transcript/ModelPresets.tsx`、`src/modules/chat/hooks/useModelPresets.ts`、`src/modules/chat/utils/modelPresets.ts`，测试 `modelPresets`。*官方的文件（小改动）：* `ProviderSelectionEmptyState.tsx`（星标、列表、选择器里的分组、卡片上的推理强度）、`ChatMessagesPane.tsx` 和 `ChatInterface.tsx`（各传两个属性）、`useChatProviderState.ts`（`applyModelPreset`，以及改 ID 后的 `renameModelInPresets`）、`src/shared/userSettings.ts`（`modelPresets` 这个键）。
+**涉及文件。** *fork 自有：* `src/modules/chat/transcript/ModelPresets.tsx`、`src/modules/chat/hooks/useModelPresets.ts`、`src/modules/chat/utils/modelPresets.ts`，测试 `modelPresets`。*官方的文件（小改动）：* `ProviderSelectionEmptyState.tsx`（星标、列表、选择器里的分组、卡片上的推理强度）、`ChatMessagesPane.tsx` 和 `ChatInterface.tsx`（各传两个属性）、`useChatProviderState.ts`（`applyModelPreset`，以及改 ID 后的 `renameModelInPresets`）、`src/shared/userSettings.ts`（`modelPresets` 这个键和 `adoptSavedPreference`）。
 
 **为什么改。** 每次用常用的组合开会话，都要先开弹窗选模型，再开一个菜单选推理强度。
 
