@@ -23,7 +23,7 @@ function readBody(request: Request): Record<string, unknown> {
     : {};
 }
 
-function readRequiredString(value: unknown, fieldName: string, message?: string): string {
+export function readRequiredString(value: unknown, fieldName: string, message?: string): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new AppError(message ?? `${fieldName} is required`, {
       code: 'INVALID_FILE_TREE_REQUEST',
@@ -37,7 +37,7 @@ function readOptionalString(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-function readProjectId(request: Request): string {
+export function readProjectId(request: Request): string {
   return readRequiredString(request.params.projectId, 'projectId');
 }
 
@@ -82,7 +82,7 @@ function normalizeUploadedFiles(request: UploadedRequest): FileTreeUploadedFile[
     : [];
 }
 
-function createRouteHandler(
+export function createRouteHandler(
   operation: (request: Request, response: Response) => void | Promise<void>,
   logger: FileTreeLogger,
 ): RequestHandler {

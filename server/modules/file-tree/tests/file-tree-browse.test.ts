@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+
+import express from 'express';
+
+import { createFileTreeBrowseRouter } from '@/modules/file-tree/file-tree-browse.routes.js';
+import { createFileTreeBrowseService } from '@/modules/file-tree/file-tree-browse.service.js';
+import type { FileTreeBrowseServices, FileTreeFileSystem, FileTreeStats } from '@/shared/types.js';
+import { AppError } from '@/shared/utils.js';
+
+const PROJECT_ROOT = path.resolve('browse-test-project');
+
+/** A folder is an object of its entries, a file is its text. */
+type FakeFolder = { [name: string]: FakeFolder | string };
+
+function createStats(directory: boolean): FileTreeStats {
+  return {
+    size: directory ? 0 : 24,
+    mtime: new Date('2026-01-02T03:04:05.000Z'),
+    mode: 0o644,
+    isDirectory: () => directory,
+    isSymbolicLink: () => false,
+  };
+}
+
+function createFixture(root: FakeFolder, options: {
+  maximumIndexedEntries?: number;
+  indexWaitMs?: number;
+  realpath?: (candidatePath: string) => string;
+  beforeRead?: (directoryPath: string) => Promise<void>;
+} = {}) {
+  const readDirectories: string[] = [];
+  const find = (candidatePath: string): FakeFolder | string => {
+    let current: FakeFolder | string = root;
+    for (const segment of path.relative(PROJECT_ROOT, candidatePath).split(path.sep).filter(Boolean)) {
+      const next: FakeFolder | string | undefined = typeof current === 'string' ? undefined : current[segment];
+      if (next === undefined) {
+        throw Object.assign(new Error(`Missing ${candidatePath}`), { code: 'ENOENT' });
+      }
+      current = next;
+    }
+    return current;
+  };
+  const unexpectedOperation = async (): Promise<never> => {
+    throw new Error('Unexpected filesystem write');
+  };
+  const fileSystem: FileTreeFileSystem = {
+    access: async (candidatePath) => { find(candidatePath); },
+    stat: async (candidatePath) => createStats(typeof find(candidatePath) !== 'string'),
+    lstat: async (candidatePath) => createStats(typeof find(candidatePath) !== 'string'),
+    openDirectory: async function* openDirectory(directoryPath) {
+      await options.beforeRead?.(directoryPath);
+      readDirectories.push(directoryPath);
+      const folder = find(directoryPath);
+      if (typeof folder === 'string') {
+        throw Object.assign(new Error('Not a directory'), { code: 'ENOTDIR' });
+      }
+      for (const [name, value] of Object.entries(folder)) {
+        yield { name, isDirectory: () => typeof value !== 'string' };
+      }
+    },
+    realpath: async (candidatePath) => options.realpath?.(candidatePath) ?? candidatePath,
+    readTextFile: async (filePath) => {
+      const content = find(filePath);
+      assert.equal(typeof content, 'string');
+      return content as string;
+    },
+    writeTextFile: unexpectedOperation,
+    makeDirectory: unexpectedOperation,
+    rename: unexpectedOperation,
+    removeDirectory: unexpectedOperation,
+    unlink: unexpectedOperation,
+    copyFile: unexpectedOperation,
+    createReadStream: () => Readable.from([]),
+  };
+
+  return {
+    readDirectories,
+    service: createFileTreeBrowseService({
+      fileSystem,
+      projects: { getProjectPathById: (projectId) => (projectId === 'project-1' ? PROJECT_ROOT : null) },
+      logger: { error: () => undefined },
+      maximumIndexedEntries: options.maximumIndexedEntries,
+      indexWaitMs: options.indexWaitMs,
+    }),
+  };
+}
+
+function createManyFiles(count: number, prefix = 'file'): FakeFolder {
+  return Object.fromEntries(Array.from({ length: count }, (_, index) => [`${prefix}-${index}.txt`, '']));
+}
+
+const relativePaths = (entries: Array<{ path: string }>): string[] => (
+  entries.map((entry) => path.relative(PROJECT_ROOT, entry.path).split(path.sep).join('/'))
+);
+
+const list = (service: FileTreeBrowseServices, directoryPath: string | null = null, showHidden = false) => (
+  service.listDirectory({ projectId: 'project-1', directoryPath, showHidden })
+);
+
+const search = (service: FileTreeBrowseServices, query: string, match: 'name' | 'path' = 'name', limit = 50) => (
+  service.searchFiles({ projectId: 'project-1', query, match, limit })
+);
+
+const hasCode = (code: string) => (error: unknown) => error instanceof AppError && error.code === code;
+
+test('listDirectory reads only the requested folder, folders first, without children', async () => {
+  const { service, readDirectories } = createFixture({ 'b.txt': '', src: { 'index.ts': '' }, 'a.txt': '', docs: {} });
+
+  const { entries } = await list(service);
+
+  assert.deepEqual(relativePaths(entries), ['docs', 'src', 'a.txt', 'b.txt']);
+  assert.ok(entries.every((entry) => entry.children === undefined));
+  assert.equal(entries[2].size, 24);
+  assert.equal(entries[2].permissionsRwx, 'rw-r--r--');
+  assert.deepEqual(readDirectories, [PROJECT_ROOT]);
+});
+
+test('listDirectory returns a folder with more entries than the old tree limit in full', async () => {
+  const { service } = createFixture({ logs: createManyFiles(12_000) });
+
+  const { entries } = await list(service, path.join(PROJECT_ROOT, 'logs'));
+
+  assert.equal(entries.length, 12_000);
+});
+
+test('listDirectory hides the ignored entries of a nested folder unless asked to show them', async () => {
+  const project: FakeFolder = {
+    '.gitignore': 'src/generated/\n*.log\n',
+    '.git': { HEAD: '' },
+    node_modules: { react: {} },
+    dist: { 'index.js': '' },
+    src: { generated: { 'api.ts': '' }, 'debug.log': '', 'index.ts': '' },
+  };
+  const { service } = createFixture(project);
+
+  assert.deepEqual(relativePaths((await list(service)).entries), ['dist', 'src', '.gitignore']);
+  assert.deepEqual(relativePaths((await list(service, 'src')).entries), ['src/index.ts']);
+  assert.deepEqual(
+    relativePaths((await list(service, null, true)).entries),
+    ['.git', 'dist', 'node_modules', 'src', '.gitignore'],
+  );
+  assert.deepEqual(
+    relativePaths((await list(service, 'src', true)).entries),
+    ['src/generated', 'src/debug.log', 'src/index.ts'],
+  );
+});
+
+test('listDirectory refuses folders outside the project, also through a link', async () => {
+  const outside = path.resolve('somewhere-else');
+  const { service, readDirectories } = createFixture({ link: { 'secret.txt': '' } }, {
+    realpath: (candidatePath) => (candidatePath.endsWith('link') ? outside : candidatePath),
+  });
+
+  await assert.rejects(list(service, path.resolve(PROJECT_ROOT, '..')), hasCode('PATH_OUTSIDE_PROJECT'));
+  await assert.rejects(list(service, `${PROJECT_ROOT}-other`), hasCode('PATH_OUTSIDE_PROJECT'));
+  await assert.rejects(list(service, 'link'), hasCode('PATH_OUTSIDE_PROJECT'));
+  assert.deepEqual(readDirectories, []);
+});
+
+test('listDirectory reports a missing folder and an unknown project', async () => {
+  const { service } = createFixture({ 'a.txt': '' });
+
+  await assert.rejects(list(service, 'gone'), hasCode('DIRECTORY_NOT_FOUND'));
+  await assert.rejects(list(service, 'a.txt'), hasCode('NOT_A_DIRECTORY'));
+  await assert.rejects(
+    service.listDirectory({ projectId: 'other', directoryPath: null, showHidden: false }),
+    hasCode('PROJECT_NOT_FOUND'),
+  );
+});
+
+test('searchFiles covers a project larger than the old limit and deeper than ten levels', async () => {
+  let deep: FakeFolder = { 'needle.ts': '' };
+  for (let level = 0; level < 14; level += 1) {
+    deep = { [`level-${level}`]: deep };
+  }
+  const { service } = createFixture({ bulk: createManyFiles(12_000), ...deep });
+
+  const result = await search(service, 'NEEDLE');
+
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0].name, 'needle.ts');
+  assert.equal(result.coverage, 'complete');
+  assert.equal(result.hasMore, false);
+});
+
+test('searchFiles by name matches folders; by path matches only files, name hits first', async () => {
+  const { service } = createFixture({
+    'chat.md': '',
+    chat: { 'index.ts': '', tests: { 'chat.test.ts': '' } },
+    node_modules: { chat: { 'chat.js': '' } },
+  });
+
+  assert.deepEqual(
+    relativePaths((await search(service, 'chat')).entries),
+    ['chat.md', 'chat', 'chat/tests/chat.test.ts'],
+  );
+  assert.deepEqual(
+    relativePaths((await search(service, 'chat', 'path')).entries),
+    ['chat.md', 'chat/tests/chat.test.ts', 'chat/index.ts'],
+  );
+  assert.deepEqual(relativePaths((await search(service, 'chat\\ind', 'path')).entries), ['chat/index.ts']);
+});
+
+test('searchFiles says when it returned only part of the matches or of the project', async () => {
+  const { service } = createFixture(createManyFiles(30));
+  const limited = await search(service, 'file', 'name', 10);
+  assert.equal(limited.entries.length, 10);
+  assert.equal(limited.hasMore, true);
+  assert.equal(limited.coverage, 'complete');
+
+  const small = createFixture(createManyFiles(30), { maximumIndexedEntries: 20 });
+  const capped = await search(small.service, 'file');
+  assert.equal(capped.entries.length, 20);
+  assert.equal(capped.coverage, 'capped');
+});
+
+test('searchFiles answers from the part already walked while a slow walk goes on', async () => {
+  let releaseSlowFolder = (): void => undefined;
+  const slowFolder = new Promise<void>((resolve) => { releaseSlowFolder = resolve; });
+  const { service } = createFixture({ 'match-top.ts': '', slow: { 'match-deep.ts': '' } }, {
+    indexWaitMs: 20,
+    beforeRead: (directoryPath) => (directoryPath.endsWith('slow') ? slowFolder : Promise.resolve()),
+  });
+
+  const partial = await search(service, 'match');
+  assert.deepEqual(relativePaths(partial.entries), ['match-top.ts']);
+  assert.equal(partial.coverage, 'indexing');
+
+  releaseSlowFolder();
+  const complete = await search(service, 'match');
+  assert.deepEqual(relativePaths(complete.entries), ['match-top.ts', 'slow/match-deep.ts']);
+  assert.equal(complete.coverage, 'complete');
+});
+
+test('searches close together share one walk', async () => {
+  const { service, readDirectories } = createFixture({ src: { 'index.ts': '' } });
+
+  await Promise.all([search(service, 'i'), search(service, 'in')]);
+  await search(service, 'ind');
+
+  assert.equal(readDirectories.filter((directory) => directory === PROJECT_ROOT).length, 1);
+});
+
+test('searchFiles drops deleted files at once and finds new ones after a refresh', async () => {
+  const project: FakeFolder = { 'match-old.ts': '', 'match-kept.ts': '' };
+  const { service } = createFixture(project);
+  await search(service, 'match');
+
+  delete project['match-old.ts'];
+  project['match-new.ts'] = '';
+  const cached = await search(service, 'match');
+  assert.deepEqual(relativePaths(cached.entries), ['match-kept.ts']);
+
+  const refreshed = await service.searchFiles({
+    projectId: 'project-1', query: 'match', match: 'name', limit: 50, refresh: true,
+  });
+  assert.deepEqual(relativePaths(refreshed.entries), ['match-kept.ts', 'match-new.ts']);
+});
+
+test('resolveFileReference finds exact, partial and bare references', async () => {
+  const { service, readDirectories } = createFixture({
+    'foo.ts': '',
+    src: { 'foo.ts': '', utils: { 'bar.ts': '' } },
+  });
+  const resolve = async (reference: string) => {
+    const { path: found } = await service.resolveFileReference({ projectId: 'project-1', reference });
+    return found && path.relative(PROJECT_ROOT, found).split(path.sep).join('/');
+  };
+
+  assert.equal(await resolve('src/foo.ts'), 'src/foo.ts');
+  assert.equal(await resolve('./foo.ts'), 'foo.ts');
+  assert.deepEqual(readDirectories, [], 'a path from the project root needs no walk');
+  assert.equal(await resolve('utils/bar.ts'), 'src/utils/bar.ts');
+  assert.equal(await resolve('bar.ts'), 'src/utils/bar.ts');
+  assert.equal(await resolve('../elsewhere/bar.ts'), 'src/utils/bar.ts');
+  assert.equal(await resolve('missing.ts'), null);
+});
+
+test('browse routes parse the query and map service errors', async () => {
+  const calls: unknown[] = [];
+  const app = express();
+  app.use('/api/file-tree', createFileTreeBrowseRouter({
+    listDirectory: async (input) => {
+      calls.push(input);
+      throw new AppError('Folder not found', { statusCode: 404, code: 'DIRECTORY_NOT_FOUND' });
+    },
+    searchFiles: async (input) => {
+      calls.push(input);
+      return { entries: [], hasMore: false, coverage: 'complete' };
+    },
+    resolveFileReference: async (input) => {
+      calls.push(input);
+      return { path: null };
+    },
+  }, { error: () => undefined }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/file-tree/projects/project-1`;
+    const missing = await fetch(`${base}/directory?path=src&showHidden=true`);
+    assert.equal(missing.status, 404);
+    assert.deepEqual(await missing.json(), { error: 'Folder not found' });
+    assert.equal((await fetch(`${base}/search?query=a%20b&match=path&limit=9999&refresh=true`)).status, 200);
+    assert.equal((await fetch(`${base}/search`)).status, 200);
+    assert.equal((await fetch(`${base}/resolve?reference=foo.ts`)).status, 200);
+    assert.equal((await fetch(`${base}/resolve`)).status, 400);
+  } finally {
+    server.close();
+  }
+
+  assert.deepEqual(calls, [
+    { projectId: 'project-1', directoryPath: 'src', showHidden: true },
+    { projectId: 'project-1', query: 'a b', match: 'path', limit: 500, refresh: true },
+    { projectId: 'project-1', query: '', match: 'name', limit: 50, refresh: false },
+    { projectId: 'project-1', reference: 'foo.ts' },
+  ]);
+});

@@ -43,22 +43,22 @@ const COMMON_WORKSPACE_DIRECTORY_NAMES = [
 // server heap before the browser has a chance to switch to a narrower project.
 const MAXIMUM_FILE_TREE_ENTRIES = 10_000;
 
-type FileTreeEntryFilter = (entryPath: string, isDirectory: boolean) => boolean;
+export type FileTreeEntryFilter = (entryPath: string, isDirectory: boolean) => boolean;
 
 function includeEntryByHardExclusions(entryPath: string, isDirectory: boolean): boolean {
   return !isDirectory || !HARD_EXCLUDED_DIRECTORY_NAMES.has(path.basename(entryPath));
 }
 
-function includeEntryByFallbackDirectoryNames(entryPath: string, isDirectory: boolean): boolean {
+export function includeEntryByFallbackDirectoryNames(entryPath: string, isDirectory: boolean): boolean {
   return includeEntryByHardExclusions(entryPath, isDirectory)
     && (!isDirectory || !IGNORED_DIRECTORY_NAMES.has(path.basename(entryPath)));
 }
 
-function createFileTreeError(message: string, statusCode: number, code: string): AppError {
+export function createFileTreeError(message: string, statusCode: number, code: string): AppError {
   return new AppError(message, { statusCode, code });
 }
 
-function readErrorCode(error: unknown): string | null {
+export function readErrorCode(error: unknown): string | null {
   return typeof error === 'object' && error !== null && 'code' in error
     ? String(error.code)
     : null;
@@ -68,7 +68,7 @@ function readErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function permissionBitsToRwx(permissionBits: number): string {
+export function permissionBitsToRwx(permissionBits: number): string {
   const read = permissionBits & 4 ? 'r' : '-';
   const write = permissionBits & 2 ? 'w' : '-';
   const execute = permissionBits & 1 ? 'x' : '-';
@@ -157,7 +157,7 @@ function mapFileSystemError(
   throw error;
 }
 
-function createGitignoreEntryFilter(
+export function createGitignoreEntryFilter(
   projectRoot: string,
   gitignoreContent: string,
 ): FileTreeEntryFilter {

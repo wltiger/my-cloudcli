@@ -1945,6 +1945,42 @@ export type FileTreeServices = {
   }>;
 };
 
+/**
+ * How much of the project a file search has looked at.
+ *
+ * `indexing` means the walk is still running and asking again soon can find
+ * more; `capped` means the project is larger than the search covers.
+ */
+export type FileTreeSearchCoverage = 'complete' | 'indexing' | 'capped';
+
+/**
+ * Reads a project's files on demand, whatever the project's size (this fork's
+ * replacement for `listProjectFiles` in the UI, which refuses a large project).
+ *
+ * `listDirectory` returns one folder's own entries, without `children`.
+ * `searchFiles` and `resolveFileReference` cover the whole project and never
+ * look at hidden entries. Consumed by the File Tree browse routes.
+ */
+export type FileTreeBrowseServices = {
+  listDirectory(input: {
+    projectId: string;
+    /** Absolute or project-relative; `null` is the project root. */
+    directoryPath: string | null;
+    showHidden: boolean;
+  }): Promise<{ entries: FileTreeNode[] }>;
+  searchFiles(input: {
+    projectId: string;
+    query: string;
+    /** `name` matches files and folders by name; `path` matches files by name or path. */
+    match: 'name' | 'path';
+    limit: number;
+    /** Walk the project again even when the last walk is recent, after a change made in the UI. */
+    refresh?: boolean;
+  }): Promise<{ entries: FileTreeNode[]; hasMore: boolean; coverage: FileTreeSearchCoverage }>;
+  /** The file a chat message meant by a full, partial or bare file name, or `null`. */
+  resolveFileReference(input: { projectId: string; reference: string }): Promise<{ path: string | null }>;
+};
+
 // ---------------------------
 //----------------- VOICE MODULE CONTRACTS ------------
 /**

@@ -6,6 +6,8 @@ import mime from 'mime-types';
 import multer from 'multer';
 
 import { projectsDb } from '@/modules/database/index.js';
+import { createFileTreeBrowseRouter } from '@/modules/file-tree/file-tree-browse.routes.js';
+import { createFileTreeBrowseService } from '@/modules/file-tree/file-tree-browse.service.js';
 import { createFileTreeRouter } from '@/modules/file-tree/file-tree.routes.js';
 import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js';
 import type {
@@ -127,3 +129,13 @@ export const fileTreeRoutes = createFileTreeRouter(
   },
   fileTreeLogger,
 );
+
+// Fork-owned on-demand reads, on the same router so the server mounts one API.
+fileTreeRoutes.use(createFileTreeBrowseRouter(
+  createFileTreeBrowseService({
+    fileSystem: fileTreeFileSystem,
+    projects: fileTreeProjects,
+    logger: fileTreeLogger,
+  }),
+  fileTreeLogger,
+));
