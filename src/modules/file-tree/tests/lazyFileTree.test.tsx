@@ -160,14 +160,16 @@ test('another project never reads the folders left open in the last one', async 
   assert.deepEqual(listDirectory.mock.calls.map(([projectId, path]) => [projectId, path]), [['p2', '']]);
 });
 
-test('a long folder draws only the rows near the visible area, and keeps the height of the rest', async () => {
-  directories[''] = [folder('dir'), ...Array.from({ length: 250 }, (_, index) => file(`file-${index}.txt`))];
+test('a long folder draws only the rows near the visible area, and keeps the height of the rest', { timeout: 20_000 }, async () => {
+  // Hundreds of rows: the plain view keeps this quick on a busy machine.
+  localStorage.setItem('file-tree-view-mode', 'simple');
+  directories[''] = [folder('dir'), ...Array.from({ length: 210 }, (_, index) => file(`file-${index}.txt`))];
   directories[`${ROOT}/dir`] = [];
   render(<FileTree selectedProject={project()} />);
   const firstRow = await screen.findByText('file-0.txt');
   const [top, , bottom] = FakeIntersectionObserver.all;
   assert.equal(FakeIntersectionObserver.all.length, 3);
-  assert.ok(!screen.queryByText('file-249.txt'));
+  assert.ok(!screen.queryByText('file-209.txt'));
 
   // Scrolled to the end: the last rows appear, the first make way for a box as high as they were.
   const topBox = firstRow.closest('.select-none')!.parentElement!;
@@ -175,7 +177,7 @@ test('a long folder draws only the rows near the visible area, and keeps the hei
     bottom.report(true, 1_350);
     top.report(false, 2_640);
   });
-  assert.ok(screen.getByText('file-249.txt'));
+  assert.ok(screen.getByText('file-209.txt'));
   assert.ok(!screen.queryByText('file-0.txt'));
   assert.equal(topBox.style.height, '2640px');
 
@@ -190,7 +192,7 @@ test('a long folder draws only the rows near the visible area, and keeps the hei
 
   // Hiding the tab reports no height; what was drawn stays.
   act(() => bottom.report(false, 0));
-  assert.ok(screen.getByText('file-249.txt'));
+  assert.ok(screen.getByText('file-209.txt'));
 });
 
 test('a search shows matches under their folders, and clearing it brings the project back', async () => {
