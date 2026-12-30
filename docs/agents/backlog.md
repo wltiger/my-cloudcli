@@ -71,9 +71,6 @@
     - 顺序:先测,再写测试 —— ② 的结果可能删减 Haiku 的档位
   - 模型菜单里「Default」档位显示实际生效的档位
     - 期望:选 Default 时只显示字面量 "Default",看不出会解析成哪一档(如 opus 是 medium)。想看到 "Default (medium)";未声明默认值的模型依赖上面 ① 的结果
-  - 自定义模型管理:排序 / 启用禁用 / 复制 / 默认 Reasoning 档位
-    - 期望:① 调整自定义模型的显示顺序;② 单独启用 / 禁用某个自定义模型 —— 现在配置了却不显示,需要一个开关(或明确的失效提示);③ 复制一份现有模型配置(改参数用,避免重填);④ 为自定义模型指定「默认用哪一档 Reasoning」
-    - 现状:ModelLibraryPanel 只有编辑 + 删除(带二次确认),内置模型区只读;Reasoning 选项排序已修(v1.37.4);后端已能存默认档位(effort.default),Claude 运行时已会解析,缺界面选择控件;Codex / OpenCode 运行时仍丢弃 'default' 哨兵
 - 2026-09-28 【需求】侧栏 session 管理
   - 左侧 panel 增加手动「关注」视图
     - 期望:在现有 running tab(只列正在忙的 session)之外,能手动标记关注的 session,并有一个只列它们的视图;Conversations 太长且不想 archive 时用它

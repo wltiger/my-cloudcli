@@ -31,6 +31,8 @@ export type UserPreferences = {
   selectedProvider: string;
   /** The font names the user typed for chat messages; empty means the default. */
   chatFontFamily: string;
+  /** The agent + model + effort combinations saved for new sessions, in the user's order. */
+  modelPresets: unknown;
 };
 
 export type UserPreferenceKey = keyof UserPreferences;
@@ -73,6 +75,7 @@ const LEGACY_STORAGE_KEYS: Record<UserPreferenceKey, string> = {
   selectedProvider: 'selected-provider',
   // Unused: this preference was never kept in localStorage.
   chatFontFamily: '',
+  modelPresets: '',
 };
 
 const PREFERENCE_KEYS = Object.keys(LEGACY_STORAGE_KEYS) as UserPreferenceKey[];

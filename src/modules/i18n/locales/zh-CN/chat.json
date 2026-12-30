@@ -434,7 +434,35 @@
       }
     }
   },
+  "modelPresets": {
+    "title": "常用组合",
+    "manage": "管理",
+    "done": "完成",
+    "save": "将当前组合存为常用",
+    "unsave": "从常用组合中移除当前组合",
+    "remove": "移除 {{name}}",
+    "problem": {
+      "signedOut": "未登录",
+      "modelMissing": "找不到模型",
+      "modelOff": "模型已停用",
+      "effortMissing": "没有这一档"
+    }
+  },
+  "reorder": {
+    "top": "将 {{name}} 置顶",
+    "up": "上移 {{name}}",
+    "down": "下移 {{name}}"
+  },
   "modelLibrary": {
+    "copyModel": "复制 {{name}}",
+    "copyName": "{{name}} 副本",
+    "sentAs": "实际发送的 ID 是“{{id}}”，# 后面的内容只用来区分副本。",
+    "defaultEffort": "默认级别",
+    "defaultEffortAuto": "自动",
+    "defaultEffortHint": "输入框的推理强度选“默认”时，使用这一档。",
+    "showInPickers": "在模型选择器中显示",
+    "showInPickersFor": "在模型选择器中显示 {{name}}",
+    "arrangeFailed": "无法更改您的模型。",
     "effortLevels": "推理级别",
     "effortLevelsHint": "选择此模型支持的推理强度级别。若未选择任何级别，将无法在输入框中为此模型选择级别。",
     "effortSummary": "推理：{{levels}}",

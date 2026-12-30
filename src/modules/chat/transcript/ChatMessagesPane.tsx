@@ -12,6 +12,7 @@ import type { AntigravityGrantOutcome,
   ProviderModelsDefinition,
   QuoteReference } from '@/shared/types';
 import { getIntrinsicMessageKey } from '@/modules/chat/utils/messageKeys';
+import type { ModelPreset } from '@/modules/chat/utils/modelPresets';
 import { groupConsecutiveTools, isToolGroupItem } from '@/modules/chat/utils/toolGrouping';
 import { useChatSpacing } from '@/shared/hooks/useChatSpacing';
 import { useChatWidthClasses } from '@/shared/hooks/useChatTypography';
@@ -49,6 +50,9 @@ type ChatMessagesPaneProps = {
   textareaRef: RefObject<HTMLTextAreaElement>;
   providerModels: Record<LLMProvider, string>;
   setProviderModel: (provider: LLMProvider, model: string) => void;
+  /** The new chat's effort, and the pick of a whole preset; see ProviderSelectionEmptyState. */
+  currentEffort?: string;
+  onApplyModelPreset?: (preset: ModelPreset) => void;
   providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
   providerModelActions: ProviderModelActions;
   providerModelsLoading: boolean;
@@ -130,6 +134,8 @@ function ChatMessagesPane({
   textareaRef,
   providerModels,
   setProviderModel,
+  currentEffort,
+  onApplyModelPreset,
   providerModelCatalog,
   providerModelActions,
   providerModelsLoading,
@@ -259,6 +265,8 @@ function ChatMessagesPane({
           textareaRef={textareaRef}
           providerModels={providerModels}
           setProviderModel={setProviderModel}
+          currentEffort={currentEffort}
+          onApplyModelPreset={onApplyModelPreset}
           providerModelCatalog={providerModelCatalog}
           providerModelActions={providerModelActions}
           providerModelsLoading={providerModelsLoading}

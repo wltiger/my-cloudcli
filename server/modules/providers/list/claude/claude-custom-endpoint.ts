@@ -1,5 +1,6 @@
 import { readClaudeAgentPrompt } from '@/modules/providers/services/claude-agents.service.js';
 import { readDeclaredContextWindow } from '@/modules/providers/services/claude-context-window.js';
+import { stripModelVariant } from '@/modules/providers/services/custom-model-endpoint.js';
 import type { AnyRecord, ProviderModelsDefinition } from '@/shared/types.js';
 
 /**
@@ -41,6 +42,21 @@ export function resolveClaudeCustomModelEnv(
   }
 
   return Object.keys(env).length > 0 ? env : null;
+}
+
+/**
+ * The model name to hand the CLI for `model`: a custom model's id without its
+ * `#variant`, any other model as it is. Everything stored or looked up keeps the
+ * full id, so call this only where a request leaves CloudCLI. Used by
+ * `claude-runtime.provider.ts` for a turn and for a side question's fork. See
+ * fork-customizations.md.
+ */
+export function toClaudeSentModelId<Model extends string | null | undefined>(
+  model: Model,
+  modelsDefinition: ProviderModelsDefinition,
+): Model | string {
+  const selectedModel = modelsDefinition?.OPTIONS?.find((option) => option.value === model);
+  return model && selectedModel?.isCustom ? stripModelVariant(model) : model;
 }
 
 /**

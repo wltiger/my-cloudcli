@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 
+import { createCustomModelLibraryRouter } from '@/modules/providers/custom-model-library.routes.js';
 import { resolveAntigravityMediaFile } from '@/modules/providers/list/antigravity/antigravity-sessions.provider.js';
 import { grantAntigravityAction } from '@/modules/providers/list/antigravity/antigravity-permissions.js';
 import { providerAuthService } from '@/modules/providers/services/provider-auth.service.js';
@@ -795,6 +796,9 @@ router.post(
     res.status(201).json(createApiSuccessResponse({ provider, ...result }));
   }),
 );
+
+// Fork-owned: the order and the on/off switch of the custom models.
+router.use(createCustomModelLibraryRouter({ parseProvider, parseModelRecordId }));
 
 router.patch(
   '/:provider/models/:recordId',

@@ -3,9 +3,11 @@ import { providerRegistry } from '@/modules/providers/provider.registry.js';
 import {
   assertCustomModelEndpointFieldsPaired,
   assertValidContextWindow,
+  assertValidModelVariant,
   buildCustomModelEffort,
   normalizeCustomModelSystemPrompt,
 } from '@/modules/providers/services/custom-model-endpoint.js';
+import { markDisabledModels } from '@/modules/providers/services/custom-model-library.service.js';
 import { providerCapabilitiesService } from '@/modules/providers/services/provider-capabilities.service.js';
 import type { IProvider } from '@/shared/interfaces.js';
 import type {
@@ -136,7 +138,8 @@ const mergeProviderModels = (
   customOptions: ProviderModelOption[],
   customModelsOnly: boolean,
 ): ProviderModelsDefinition => {
-  const listOnlyCustomModels = customModelsOnly && customOptions.length > 0;
+  const enabledCustomOptions = customOptions.filter((option) => !option.isDisabled);
+  const listOnlyCustomModels = customModelsOnly && enabledCustomOptions.length > 0;
   const builtInIds = new Set(predefined.OPTIONS.map((option) => option.value));
   return {
     OPTIONS: listOnlyCustomModels
@@ -145,7 +148,7 @@ const mergeProviderModels = (
         ...predefined.OPTIONS.map((option) => ({ ...option, isCustom: false })),
         ...customOptions.filter((option) => !builtInIds.has(option.value)),
       ],
-    DEFAULT: listOnlyCustomModels ? customOptions[0].value : predefined.DEFAULT,
+    DEFAULT: listOnlyCustomModels ? enabledCustomOptions[0].value : predefined.DEFAULT,
     // Copied so no caller can mutate the shared capability matrix.
     EFFORT_LEVELS: [...readCustomModelEffortLevels(provider)],
     CUSTOM_MODELS_ONLY: customModelsOnly,
@@ -161,6 +164,7 @@ const normalizeCustomModelInput = (
   const apiKey = input.apiKey?.trim() || undefined;
   assertCustomModelEndpointFieldsPaired(baseUrl, apiKey);
   assertValidContextWindow(input.contextWindow);
+  assertValidModelVariant(provider, input.id);
   const systemPromptSource = normalizeCustomModelSystemPrompt(provider, input);
 
   return {
@@ -263,7 +267,7 @@ export const createProviderModelsService = (dependencies: ProviderModelsServiceD
   ): ProviderModelsDefinition => mergeProviderModels(
     provider,
     predefined,
-    filterAllowed(records.map(toCustomProviderModelOption)),
+    markDisabledModels(settings, provider, filterAllowed(records.map(toCustomProviderModelOption))),
     isCustomModelsOnly(provider),
   );
 

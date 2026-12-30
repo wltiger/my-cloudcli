@@ -101,6 +101,38 @@ export const assertValidContextWindow = (contextWindow: number | undefined): voi
   );
 };
 
+/**
+ * The model id a Claude custom model is sent under: its own id up to the first
+ * `#`. What follows the `#` only tells copies of one model apart, so several
+ * custom models can share a gateway's model name with different prompts or
+ * endpoints while every stored reference stays unique. Used by
+ * `claude-custom-endpoint.ts`.
+ */
+export const stripModelVariant = (modelId: string): string => modelId.split('#', 1)[0].trim();
+
+/** Rejects a Claude model id with nothing before the `#`: there would be no name left to send. */
+export const assertValidModelVariant = (provider: LLMProvider, modelId: string): void => {
+  if (provider === 'claude' && !stripModelVariant(modelId)) {
+    throw new AppError('The model ID needs a name before the "#".', {
+      code: 'INVALID_MODEL_ID',
+      statusCode: 400,
+    });
+  }
+};
+
+/**
+ * The effort level "Default" stands for on a custom model of a provider whose
+ * runtime otherwise leaves "Default" to its CLI: the level the user declared,
+ * if any. Built-in models keep the CLI's own choice. Used by the Codex and
+ * OpenCode runtimes; Claude's resolves the default itself.
+ */
+export const resolveCustomModelDefaultEffort = (
+  effort: unknown,
+  selectedModel: ProviderModelOption | null | undefined,
+): unknown => (
+  effort === 'default' && selectedModel?.isCustom ? selectedModel.effort?.default : effort
+);
+
 /** Longest custom system prompt a model may store, counted in JS string length after trimming. */
 const CUSTOM_MODEL_SYSTEM_PROMPT_MAX_LENGTH = 50_000;
 

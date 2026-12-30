@@ -14,6 +14,8 @@ export type ProviderModelOption = {
   description?: string;
   recordId?: number;
   isCustom?: boolean;
+  /** A custom model the user switched off: pickers leave it out, sessions already on it keep working. */
+  isDisabled?: boolean;
   effort?: {
     default?: string;
     values: {
@@ -97,6 +99,8 @@ export type ProviderModelActions = {
   remove(provider: LLMProvider, existing: ProviderModelOption): Promise<void>;
   /** Turns the provider's "use only my models" flag on or off. */
   setCustomModelsOnly(provider: LLMProvider, enabled: boolean): Promise<void>;
+  /** Shows a catalog the server answered with after the custom models were rearranged. */
+  applyCatalog(provider: LLMProvider, models: ProviderModelsDefinition): void;
   /** Has the server list the provider's models from Amazon Bedrock again. */
   refresh(provider: LLMProvider): Promise<void>;
 };

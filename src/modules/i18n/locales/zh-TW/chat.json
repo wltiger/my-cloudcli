@@ -339,7 +339,35 @@
     "cancel": "取消排程訊息",
     "dismiss": "關閉失敗提示"
   },
+  "modelPresets": {
+    "title": "常用組合",
+    "manage": "管理",
+    "done": "完成",
+    "save": "將目前組合存為常用",
+    "unsave": "從常用組合中移除目前組合",
+    "remove": "移除 {{name}}",
+    "problem": {
+      "signedOut": "未登入",
+      "modelMissing": "找不到模型",
+      "modelOff": "模型已停用",
+      "effortMissing": "沒有這一檔"
+    }
+  },
+  "reorder": {
+    "top": "將 {{name}} 置頂",
+    "up": "上移 {{name}}",
+    "down": "下移 {{name}}"
+  },
   "modelLibrary": {
+    "copyModel": "複製 {{name}}",
+    "copyName": "{{name}} 副本",
+    "sentAs": "實際傳送的 ID 是「{{id}}」，# 後面的內容只用來區分副本。",
+    "defaultEffort": "預設等級",
+    "defaultEffortAuto": "自動",
+    "defaultEffortHint": "輸入框的推理強度選「預設」時，使用這一檔。",
+    "showInPickers": "在模型選擇器中顯示",
+    "showInPickersFor": "在模型選擇器中顯示 {{name}}",
+    "arrangeFailed": "無法變更您的模型。",
     "effortLevels": "推理等級",
     "effortLevelsHint": "選擇此模型支援的推理強度等級。若未選擇任何等級，將無法在輸入框中為此模型選擇等級。",
     "effortSummary": "推理：{{levels}}",

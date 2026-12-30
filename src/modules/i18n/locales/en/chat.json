@@ -565,7 +565,35 @@
     "escClosesModal": "Esc closes the modal.",
     "close": "Close"
   },
+  "modelPresets": {
+    "title": "Presets",
+    "manage": "Manage",
+    "done": "Done",
+    "save": "Save this combination as a preset",
+    "unsave": "Remove this combination from your presets",
+    "remove": "Remove {{name}}",
+    "problem": {
+      "signedOut": "Not signed in",
+      "modelMissing": "Model not found",
+      "modelOff": "Model switched off",
+      "effortMissing": "Level not available"
+    }
+  },
+  "reorder": {
+    "top": "Move {{name}} to the top",
+    "up": "Move {{name}} up",
+    "down": "Move {{name}} down"
+  },
   "modelLibrary": {
+    "copyModel": "Copy {{name}}",
+    "copyName": "{{name}} copy",
+    "sentAs": "Sent as \"{{id}}\". What follows the # only tells your copies apart.",
+    "defaultEffort": "Default level",
+    "defaultEffortAuto": "Automatic",
+    "defaultEffortHint": "Used when Reasoning is set to Default in the composer.",
+    "showInPickers": "Show in model pickers",
+    "showInPickersFor": "Show {{name}} in model pickers",
+    "arrangeFailed": "Unable to change your models.",
     "effortLevels": "Reasoning levels",
     "effortLevelsHint": "Select the reasoning-effort levels this model accepts. If none are selected, no effort level can be chosen for this model in the composer.",
     "effortSummary": "Reasoning: {{levels}}",

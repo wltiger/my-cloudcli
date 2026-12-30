@@ -201,6 +201,7 @@ function ChatInterface({
     seedSessionSelection,
     savesPickOnSession,
     selectProviderEffort,
+    applyModelPreset,
     resolvePermissionModeForProvider,
     supportsMessageEditing,
     supportsSessionForking,
@@ -696,6 +697,8 @@ function ChatInterface({
               textareaRef={textareaRef}
               providerModels={providerModels}
               setProviderModel={pickProviderModel}
+              currentEffort={currentProviderEffort}
+              onApplyModelPreset={applyModelPreset}
               providerModelCatalog={providerModelCatalog}
               providerModelActions={providerModelActions}
               providerModelsLoading={providerModelsLoading}

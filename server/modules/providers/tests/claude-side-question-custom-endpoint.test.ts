@@ -39,6 +39,7 @@ const MODELS: ProviderModelsDefinition = {
       apiKey: 'test-key',
       systemPrompt: PROMPT_TEXT,
     },
+    { value: 'prompt-model#copy', label: 'Copy', isCustom: true, systemPrompt: 'Copied prompt.' },
     { value: 'agent-model', label: 'Agent model', isCustom: true, systemPromptAgent: 'relay-agent' },
     { value: 'ghost-agent-model', label: 'Ghost agent model', isCustom: true, systemPromptAgent: 'ghost-agent' },
     { value: 'empty-agent-model', label: 'Empty agent model', isCustom: true, systemPromptAgent: 'empty-agent' },
@@ -144,6 +145,14 @@ test('a side question on a custom-endpoint model sends its fork to that endpoint
     Object.keys(env).some((key) => key.toLowerCase() === 'path'),
     'the process environment is kept, so the CLI can still start',
   );
+});
+
+test('a side question on a copy of a model sends the shared model name with the copy\'s own prompt', async () => {
+  const fork = captureForkOptions();
+  await claudeRuntime.askSideQuestion(request('prompt-model#copy'), { delta: () => {} }, context(fork.createQuery));
+
+  assert.equal(fork.options()?.model, 'prompt-model');
+  assert.match(JSON.stringify(fork.options()?.systemPrompt), /Copied prompt\./);
 });
 
 test('a side question on a built-in model leaves the fork environment alone', async () => {

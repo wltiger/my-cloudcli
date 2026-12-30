@@ -17,6 +17,7 @@ import { Codex } from '@openai/codex-sdk';
 import type { ModelReasoningEffort, Thread, ThreadOptions } from '@openai/codex-sdk';
 
 import { notifyRunFailed, notifyRunStopped } from '@/modules/notifications/index.js';
+import { resolveCustomModelDefaultEffort } from '@/modules/providers/services/custom-model-endpoint.js';
 import { providerTokenUsageService, summarizeCodexTokenUsage } from '@/modules/providers/services/provider-token-usage.service.js';
 import {
   appendFilesInputTag,
@@ -278,8 +279,9 @@ async function queryCodex(
   const catalog = await context.getProviderModels();
   const selectedModel = catalog.OPTIONS.find((option) => option.value === resolvedModel) || null;
   const allowedEfforts = selectedModel?.effort?.values?.map((value) => value.value) || [];
-  const resolvedEffort = typeof effort === 'string' && effort !== 'default' && allowedEfforts.includes(effort)
-    ? effort as ModelReasoningEffort
+  const requestedEffort = resolveCustomModelDefaultEffort(effort, selectedModel);
+  const resolvedEffort = typeof requestedEffort === 'string' && requestedEffort !== 'default' && allowedEfforts.includes(requestedEffort)
+    ? requestedEffort as ModelReasoningEffort
     : undefined;
 
   let thread: Thread | undefined;

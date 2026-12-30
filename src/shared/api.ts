@@ -462,6 +462,10 @@ export const api = {
       del(`/api/providers/${provider}/models/${recordId}`),
     setCustomModelsOnly: (provider: string, enabled: boolean) =>
       put(`/api/providers/${provider}/models/custom-only`, { enabled }),
+    setModelOrder: (provider: string, recordIds: number[]) =>
+      put(`/api/providers/${provider}/models/order`, { recordIds }),
+    setModelDisabled: (provider: string, recordId: number, disabled: boolean) =>
+      put(`/api/providers/${provider}/models/${recordId}/disabled`, { disabled }),
     refreshModels: (provider: string) => post(`/api/providers/${provider}/models/refresh`),
     dismissSideQuestion: (sessionId: string, sideQuestionId: string) =>
       del(

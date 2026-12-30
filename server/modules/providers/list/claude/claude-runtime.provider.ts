@@ -32,7 +32,8 @@ import {
   assertClaudeAgentReadable,
   describeUnreadableClaudeAgent,
   resolveClaudeCustomModelEnv,
-  resolveClaudeSystemPromptSource
+  resolveClaudeSystemPromptSource,
+  toClaudeSentModelId
 } from '@/modules/providers/list/claude/claude-custom-endpoint.js';
 import {
   CLAUDE_PREDEFINED_MODELS,
@@ -535,6 +536,8 @@ export function mapCliOptionsToSDK(options: AnyRecord = {}) {
   if (customModelEnv) {
     Object.assign(sdkOptions.env, customModelEnv);
   }
+  // Copies of one custom model differ only after a `#`, which is never sent.
+  sdkOptions.model = toClaudeSentModelId(sdkOptions.model, modelsDefinition);
 
   sdkOptions.systemPrompt = {
     type: 'preset',
@@ -2615,7 +2618,9 @@ async function askSideQuestionOnFork(
     // An outcome, not a throw, like every other failure of this call.
     return { status: 'error', error: systemPrompt.error, answer: '' };
   }
-  return askClaudeSideQuestion(request, sink, {
+  // The catalog fails open here as in buildSideQuestionEnv.
+  const modelsDefinition = await context.getProviderModels().catch(() => CLAUDE_PREDEFINED_MODELS);
+  return askClaudeSideQuestion({ ...request, model: toClaudeSentModelId(request.model, modelsDefinition) }, sink, {
     createQuery: context.createQuery,
     liveTasks: backgroundWork.outstanding(request.appSessionId),
     env: await buildSideQuestionEnv(request.model, context),

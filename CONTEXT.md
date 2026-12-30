@@ -27,6 +27,10 @@ A client-side view filter, scoped to the Projects tab, that shows only Starred p
 The text in a chat message a person actually reads word by word to follow the conversation: the message bodies themselves, and the questions, options and option explanations an agent puts to the user. Everything else in the message stream is _chrome_ — timestamps, token counts, status badges, button labels, keyboard hints, tool card summary lines — glanced at rather than read, and sized for density instead of legibility. Code, diffs and command output are their own category again: read closely, but sized as code rather than as prose. The distinction exists because only reading text follows the reader's chosen font size.
 _Avoid_: Content, body text — both get read as "everything that isn't a control", which wrongly pulls in tool card summaries and command output
 
+**Model preset**:
+A saved combination of agent, model and reasoning effort that a person picks in one step when starting a session. It belongs to the user, not to a project or a device, and stays listed while one of its parts is unavailable.
+_Avoid_: Favorite — reserved for the Favorites filter over projects
+
 **Raw model id**:
 The exact model string a provider's own CLI/SDK wrote into a session transcript — read verbatim, with no normalization applied.
 _Avoid_: Model name — ambiguous with the friendly display label below

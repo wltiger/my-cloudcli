@@ -61,6 +61,7 @@ import {
   notifyRunStopped,
   notifyUserIfEnabled,
 } from '@/modules/notifications/index.js';
+import { resolveCustomModelDefaultEffort } from '@/modules/providers/services/custom-model-endpoint.js';
 import {
   createCompleteMessage,
   createNormalizedMessage,
@@ -266,8 +267,9 @@ function resolveOpenCodeEffort(
 ): string | undefined {
   const selectedModel = modelsDefinition?.OPTIONS?.find((option) => option.value === model);
   const allowedEfforts = selectedModel?.effort?.values?.map((value) => value.value) || [];
-  return typeof effort === 'string' && effort !== 'default' && allowedEfforts.includes(effort)
-    ? effort
+  const requested = resolveCustomModelDefaultEffort(effort, selectedModel);
+  return typeof requested === 'string' && requested !== 'default' && allowedEfforts.includes(requested)
+    ? requested
     : undefined;
 }
 

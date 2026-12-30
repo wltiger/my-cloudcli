@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, Plus } from "lucide-react";
+import { ChevronDown, Plus, Star } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
 import type {
@@ -25,6 +25,11 @@ import {
 } from "@/shared/ui";
 import ModelGroupList, { type ModelGroup } from "@/modules/chat/composer/ModelGroupList";
 import ModelLibraryPanel from "@/modules/chat/modals/ModelLibraryPanel";
+import ModelPresets, { ModelPresetGroup, type ModelPresetRow } from '@/modules/chat/transcript/ModelPresets';
+import { useModelPresets } from '@/modules/chat/hooks/useModelPresets';
+import { prettifyModelLabel } from '@/modules/chat/utils/modelLabel';
+import { findPresetProblem, isSamePreset, type ModelPreset } from '@/modules/chat/utils/modelPresets';
+import { DEFAULT_EFFORT_VALUE } from '@/shared/constants';
 import { writeSelectedProvider } from '@/shared/selectedProvider';
 
 const PROVIDER_META: { id: LLMProvider; name: string }[] = [
@@ -58,6 +63,10 @@ type ProviderSelectionEmptyStateProps = {
   providerModels: Record<LLMProvider, string>;
   /** Records the pick as this provider's default and persists it. */
   setProviderModel: (provider: LLMProvider, model: string) => void;
+  /** Reasoning effort the new chat will run with. */
+  currentEffort?: string;
+  /** Picks a preset's model and effort at once; presets are hidden without it. */
+  onApplyModelPreset?: (preset: ModelPreset) => void;
   providerModelCatalog: Partial<Record<LLMProvider, ProviderModelsDefinition>>;
   providerModelActions: ProviderModelActions;
   providerModelsLoading: boolean;
@@ -95,6 +104,8 @@ export default function ProviderSelectionEmptyState({
   textareaRef,
   providerModels,
   setProviderModel,
+  currentEffort = DEFAULT_EFFORT_VALUE,
+  onApplyModelPreset,
   providerModelCatalog,
   providerModelActions,
   providerModelsLoading,
@@ -145,7 +156,7 @@ export default function ProviderSelectionEmptyState({
       key: meta.id,
       provider: meta.id,
       name: meta.name,
-      models: providerModelCatalog[meta.id]?.OPTIONS ?? [],
+      models: (providerModelCatalog[meta.id]?.OPTIONS ?? []).filter((option) => !option.isDisabled),
     }));
   }, [providerModelCatalog, connectedProviders, isCheckingConnections]);
 
@@ -158,7 +169,7 @@ export default function ProviderSelectionEmptyState({
     () => PROVIDER_META
       .filter((meta) => {
         const catalog = providerModelCatalog[meta.id];
-        return catalog?.CUSTOM_MODELS_ONLY === true && catalog.OPTIONS.some((option) => option.isCustom);
+        return catalog?.CUSTOM_MODELS_ONLY === true && catalog.OPTIONS.some((option) => option.isCustom && !option.isDisabled);
       })
       .map((meta) => meta.name),
     [providerModelCatalog],
@@ -189,6 +200,36 @@ export default function ProviderSelectionEmptyState({
     [setProvider, setProviderModel, setPickerOpen, textareaRef],
   );
 
+  const { presets, isSaved, toggle, remove, move } = useModelPresets();
+  const currentPreset: ModelPreset = {
+    provider, model: currentModel, effort: currentEffort, label: currentModelLabel,
+  };
+  const isCurrentSaved = isSaved(currentPreset);
+  const presetRows = !onApplyModelPreset ? [] : presets.map<ModelPresetRow>((preset) => {
+    const catalog = providerModelCatalog[preset.provider];
+    const option = catalog?.OPTIONS.find((entry) => entry.value === preset.model);
+    return {
+      preset,
+      key: `${preset.provider}:${preset.model}:${preset.effort}`,
+      modelLabel: option?.label || preset.label || prettifyModelLabel(preset.model) || preset.model,
+      effortLabel: preset.effort === DEFAULT_EFFORT_VALUE ? "" : preset.effort,
+      isCurrent: isSamePreset(preset, currentPreset),
+      problem: findPresetProblem(
+        preset,
+        catalog,
+        !isCheckingConnections && !providerAuthStatus[preset.provider]?.authenticated,
+      ),
+    };
+  });
+
+  const handlePresetSelect = (preset: ModelPreset) => {
+    setProvider(preset.provider);
+    writeSelectedProvider(preset.provider);
+    onApplyModelPreset?.(preset);
+    setPickerOpen(false);
+    setTimeout(() => textareaRef.current?.focus(), 100);
+  };
+
   const openModelLibrary = () => {
     setPickerOpen(false);
     setModelLibraryOpen(true);
@@ -213,6 +254,7 @@ export default function ProviderSelectionEmptyState({
           </div>
 
           <Dialog open={dialogOpen} onOpenChange={setPickerOpen}>
+            <div className="relative mx-auto max-w-xs">
             <DialogTrigger asChild>
               <Card
                 className="group mx-auto max-w-xs cursor-pointer border-border/60 transition-all duration-150 hover:border-border hover:shadow-md active:scale-[0.99]"
@@ -233,6 +275,9 @@ export default function ProviderSelectionEmptyState({
                       <span className="truncate text-xs text-foreground">
                         {currentModelLabel}
                       </span>
+                      {currentEffort !== DEFAULT_EFFORT_VALUE && (
+                        <span className="shrink-0 text-xs text-muted-foreground">· {currentEffort}</span>
+                      )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
                       {t("providerSelection.clickToChange", {
@@ -240,10 +285,26 @@ export default function ProviderSelectionEmptyState({
                       })}
                     </p>
                   </div>
+                  {onApplyModelPreset && <span className="w-8 shrink-0" aria-hidden="true" />}
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-y-0.5" />
                 </div>
               </Card>
             </DialogTrigger>
+            {/* Over the card, not in it: a button may not sit inside the picker's trigger. */}
+            {onApplyModelPreset && (
+              <button
+                type="button"
+                disabled={!currentModel}
+                onClick={() => toggle(currentPreset)}
+                aria-pressed={isCurrentSaved}
+                aria-label={isCurrentSaved ? t("modelPresets.unsave") : t("modelPresets.save")}
+                title={isCurrentSaved ? t("modelPresets.unsave") : t("modelPresets.save")}
+                className="absolute right-8 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+              >
+                <Star className={isCurrentSaved ? "h-4 w-4 fill-amber-400 text-amber-500" : "h-4 w-4"} />
+              </button>
+            )}
+            </div>
 
             <DialogContent className="max-w-md overflow-hidden p-0">
               <DialogTitle>Model Selector</DialogTitle>
@@ -289,6 +350,7 @@ export default function ProviderSelectionEmptyState({
                       defaultValue: "No models found.",
                     })}
                   </CommandEmpty>
+                  <ModelPresetGroup rows={presetRows} onSelect={handlePresetSelect} />
                   <ModelGroupList
                     groups={visibleProviderGroups}
                     provider={provider}
@@ -329,6 +391,8 @@ export default function ProviderSelectionEmptyState({
               />
             </DialogContent>
           </Dialog>
+
+          <ModelPresets rows={presetRows} onSelect={handlePresetSelect} onMove={move} onRemove={remove} />
 
           <p className="mt-4 text-center text-sm text-muted-foreground/70">
             {

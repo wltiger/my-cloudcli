@@ -235,6 +235,15 @@ export const providerModelsDb = {
     return row ? toCustomProviderModelRecord(row) : null;
   },
 
+  /** Stores the position of every listed row; the caller lists all of the provider's rows. */
+  setCustomProviderModelOrder(provider: LLMProvider, recordIds: number[]): void {
+    const db = getConnection();
+    const update = db.prepare('UPDATE provider_models SET sort_order = ? WHERE provider = ? AND id = ?');
+    db.transaction(() => {
+      recordIds.forEach((recordId, position) => update.run(position, provider, recordId));
+    })();
+  },
+
   deleteCustomProviderModel(
     provider: LLMProvider,
     recordId: number,

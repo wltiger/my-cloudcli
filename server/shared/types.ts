@@ -79,6 +79,8 @@ export type ProviderModelOption = {
   recordId?: number;
   /** True for user-created rows; false for immutable CloudCLI defaults. */
   isCustom?: boolean;
+  /** A custom model the user switched off: pickers leave it out, sessions already on it keep working. */
+  isDisabled?: boolean;
   effort?: {
     default?: string;
     values: {

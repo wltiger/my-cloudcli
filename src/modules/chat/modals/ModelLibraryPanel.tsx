@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeft,
   Check,
+  Copy,
   EyeOff,
   Loader2,
   LockKeyhole,
@@ -33,6 +34,10 @@ import ClaudeSystemPromptFields, {
   readClaudeSystemPromptFromOption,
   type ClaudeSystemPromptValue,
 } from '@/modules/chat/modals/ClaudeSystemPromptFields';
+import CustomModelArrangeControls from '@/modules/chat/modals/CustomModelArrangeControls';
+import DefaultEffortField from '@/modules/chat/modals/DefaultEffortField';
+import { useCustomModelArrangement } from '@/modules/chat/hooks/useCustomModelArrangement';
+import { nextModelVariantId, sentModelId } from '@/modules/chat/utils/modelVariants';
 
 const PROVIDERS: Array<{ id: LLMProvider; label: string }> = [
   { id: 'claude', label: 'Claude' },
@@ -76,6 +81,8 @@ export default function ModelLibraryPanel({
   // Effort levels ticked in the form; they become the custom model's declared
   // levels, which is what makes the composer offer Reasoning for it.
   const [effortLevels, setEffortLevels] = useState<string[]>([]);
+  const [defaultEffort, setDefaultEffort] = useState('');
+  const formRef = useRef<HTMLFormElement>(null);
   const [saving, setSaving] = useState(false);
   const [deletingRecordId, setDeletingRecordId] = useState<number | null>(null);
   const [confirmDeleteRecordId, setConfirmDeleteRecordId] = useState<number | null>(null);
@@ -121,8 +128,13 @@ export default function ModelLibraryPanel({
   const providerEffortLevels = providerModelCatalog[selectedProvider]?.EFFORT_LEVELS ?? [];
   const selectedProviderLabel = PROVIDERS.find((entry) => entry.id === selectedProvider)?.label;
   const customModelsOnly = providerModelCatalog[selectedProvider]?.CUSTOM_MODELS_ONLY === true;
-  // The server only hides the built-ins while a custom model exists.
-  const builtInModelsHidden = customModelsOnly && customModels.length > 0;
+  // The server only hides the built-ins while a custom model that is on exists.
+  const builtInModelsHidden = customModelsOnly && customModels.some((option) => !option.isDisabled);
+  const { arranging, arrangeError, move, setDisabled } = useCustomModelArrangement(
+    selectedProvider,
+    customModels,
+    actions.applyCatalog,
+  );
   const savingCustomModelsOnly = customModelsOnlySavingProviders.includes(selectedProvider);
   const customModelsOnlyError = customModelsOnlyErrors[selectedProvider];
   // Present while the provider's CLI runs on Amazon Bedrock: the rows below
@@ -138,6 +150,7 @@ export default function ModelLibraryPanel({
     setCustomEndpoint(EMPTY_CUSTOM_ENDPOINT);
     setSystemPrompt(EMPTY_SYSTEM_PROMPT);
     setEffortLevels([]);
+    setDefaultEffort('');
     setError(null);
   };
 
@@ -180,16 +193,33 @@ export default function ModelLibraryPanel({
     }
   };
 
-  const startEditing = (option: ProviderModelOption) => {
-    setEditing(option);
+  const fillForm = (option: ProviderModelOption) => {
     setModel(option.label);
     setModelId(option.value);
     setCustomEndpoint(readClaudeCustomEndpointFromOption(selectedProvider, option));
     setSystemPrompt(readClaudeSystemPromptFromOption(selectedProvider, option));
     setEffortLevels(option.effort?.values.map((level) => level.value) ?? []);
+    setDefaultEffort(option.effort?.default ?? '');
     setConfirmDeleteRecordId(null);
     setNotice(null);
     setError(null);
+  };
+
+  const startEditing = (option: ProviderModelOption) => {
+    setEditing(option);
+    fillForm(option);
+  };
+
+  /** Fills the add form with everything `option` has; saving creates a second model. */
+  const startCopying = (option: ProviderModelOption) => {
+    setEditing(null);
+    fillForm(option);
+    setModel(t('chat:modelLibrary.copyName', { name: option.label }).slice(0, 80));
+    if (selectedProvider === 'claude') {
+      setModelId(nextModelVariantId(option.value, options.map((entry) => entry.value)));
+    }
+    // On a phone the form is above the list, out of view.
+    formRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
   };
 
   const toggleEffortLevel = (level: string) => {
@@ -201,8 +231,7 @@ export default function ModelLibraryPanel({
   /**
    * Effort part of the save payload. Omitted for providers without effort
    * support; otherwise the ticked levels in display order, or `null` to clear
-   * them. A default set earlier (e.g. through the API) survives while its
-   * level stays ticked.
+   * them. A default counts while its level stays ticked.
    */
   const buildEffortInput = (): CustomProviderModelInput['effort'] => {
     if (providerEffortLevels.length === 0) {
@@ -214,10 +243,7 @@ export default function ModelLibraryPanel({
       return null;
     }
 
-    const previousDefault = editing?.effort?.default;
-    return previousDefault && values.includes(previousDefault)
-      ? { values, default: previousDefault }
-      : { values };
+    return values.includes(defaultEffort) ? { values, default: defaultEffort } : { values };
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -339,6 +365,7 @@ export default function ModelLibraryPanel({
 
       <div className="scrollbar-thin grid min-h-0 flex-1 items-start gap-4 overflow-y-auto pr-1 lg:grid-cols-[minmax(16rem,0.8fr)_minmax(20rem,1.2fr)]">
         <form
+          ref={formRef}
           onSubmit={handleSubmit}
           className="h-fit rounded-2xl border border-border/70 bg-muted/20 p-4 shadow-sm"
         >
@@ -394,6 +421,11 @@ export default function ModelLibraryPanel({
           <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
             Use the exact identifier accepted by the provider CLI.
           </p>
+          {selectedProvider === 'claude' && modelId.includes('#') && (
+            <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+              {t('chat:modelLibrary.sentAs', { id: sentModelId(modelId) })}
+            </p>
+          )}
 
           {providerEffortLevels.length > 0 && (
             <fieldset className="mt-4">
@@ -423,6 +455,13 @@ export default function ModelLibraryPanel({
               <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
                 {t('chat:modelLibrary.effortLevelsHint')}
               </p>
+              {effortLevels.length > 0 && (
+                <DefaultEffortField
+                  levels={providerEffortLevels.filter((level) => effortLevels.includes(level))}
+                  value={effortLevels.includes(defaultEffort) ? defaultEffort : ''}
+                  onChange={setDefaultEffort}
+                />
+              )}
             </fieldset>
           )}
 
@@ -484,6 +523,12 @@ export default function ModelLibraryPanel({
               </div>
             )}
 
+            {arrangeError && (
+              <div role="alert" className="mb-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {arrangeError}
+              </div>
+            )}
+
             {customModels.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-border bg-background/60 px-4 py-7 text-center">
                 <p className="text-sm font-medium text-foreground">No custom models yet</p>
@@ -491,12 +536,12 @@ export default function ModelLibraryPanel({
               </div>
             ) : (
               <div className="space-y-2">
-                {customModels.map((option) => {
+                {customModels.map((option, index) => {
                   const confirming = confirmDeleteRecordId === option.recordId;
                   const deleting = deletingRecordId === option.recordId;
                   return (
                     <div key={option.recordId ?? option.value} className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-3">
-                      <div className="flex items-start gap-3">
+                      <div className={`flex items-start gap-3 ${option.isDisabled ? 'opacity-55' : ''}`}>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="truncate text-sm font-semibold text-foreground">{option.label}</p>
@@ -527,6 +572,17 @@ export default function ModelLibraryPanel({
                               type="button"
                               variant="ghost"
                               size="icon"
+                              onClick={() => startCopying(option)}
+                              className="h-8 w-8 rounded-lg"
+                              aria-label={t('chat:modelLibrary.copyModel', { name: option.label })}
+                              title={t('chat:modelLibrary.copyModel', { name: option.label })}
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
                               onClick={() => setConfirmDeleteRecordId(option.recordId ?? null)}
                               className="h-8 w-8 rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                               aria-label={`Delete ${option.label}`}
@@ -536,6 +592,16 @@ export default function ModelLibraryPanel({
                           </div>
                         )}
                       </div>
+                      {!confirming && (
+                        <CustomModelArrangeControls
+                          option={option}
+                          index={index}
+                          count={customModels.length}
+                          busy={arranging}
+                          onMove={(toIndex) => void move(index, toIndex)}
+                          onSetDisabled={(disabled) => void setDisabled(option, disabled)}
+                        />
+                      )}
                       {confirming && (
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
                           <p className="text-xs text-muted-foreground">Delete this model from all pickers?</p>

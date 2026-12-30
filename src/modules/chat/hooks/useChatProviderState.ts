@@ -10,6 +10,7 @@ import type { PendingPermissionRequest, PermissionMode,
   ProviderModelOption,
   ProviderModelsDefinition,
   SessionEstablishedContext } from '@/shared/types';
+import { renameModelInPresets, type ModelPreset } from '@/modules/chat/utils/modelPresets';
 import { DEFAULT_EFFORT_VALUE, PROVIDER_PERMISSION_PREFERENCE_KEYS } from '@/shared/constants';
 import { readSelectedProvider, writeSelectedProvider } from '@/shared/selectedProvider';
 import { readUserPreference, subscribeToUserPreferences } from '@/shared/userSettings';
@@ -417,10 +418,11 @@ export function useChatProviderState({
     def: ProviderModelsDefinition,
   ): string => {
     const stored = localStorage.getItem(storageKey);
-    if (stored && def.OPTIONS.some((o) => o.value === stored)) {
+    // A model the user switched off is not offered to a new chat.
+    if (stored && def.OPTIONS.some((o) => o.value === stored && !o.isDisabled)) {
       return stored;
     }
-    if (current && def.OPTIONS.some((o) => o.value === current)) {
+    if (current && def.OPTIONS.some((o) => o.value === current && !o.isDisabled)) {
       return current;
     }
     return def.DEFAULT;
@@ -713,7 +715,7 @@ export function useChatProviderState({
   // never recorded on a new session. The effort belongs to that model, so it
   // goes when the model does (not listed, or replaced by the user's pick).
   const projectModel = activeProjectSelection?.model
-    && providerModelCatalog[provider]?.OPTIONS.some((option) => option.value === activeProjectSelection.model)
+    && providerModelCatalog[provider]?.OPTIONS.some((option) => option.value === activeProjectSelection.model && !option.isDisabled)
     ? activeProjectSelection.model
     : null;
   const projectEffort = projectModel ? activeProjectSelection?.effort ?? null : null;
@@ -1134,6 +1136,17 @@ export function useChatProviderState({
   }, [clearProjectSelectionField, isComposerTarget, projectModel, provider, resolvePickTarget, setStoredProviderEffort, trackSessionSave]);
 
   /**
+   * Applies a preset to a new chat: the model and the effort at once. Picking
+   * one after the other would check the effort against the model before it.
+   */
+  const applyModelPreset = useCallback(({ provider: targetProvider, model, effort }: ModelPreset) => {
+    setStoredProviderModel(targetProvider, model);
+    clearProjectSelectionField(targetProvider, 'model');
+    setStoredProviderEffort(targetProvider, effort);
+    clearProjectSelectionField(targetProvider, 'effort');
+  }, [clearProjectSelectionField, setStoredProviderEffort, setStoredProviderModel]);
+
+  /**
    * Whether a model pick for a provider is saved on a session, for the /model
    * modal's wording. Bound to the current target, so it changes identity (and
    * re-renders a memoized reader) whenever the target does.
@@ -1219,8 +1232,10 @@ export function useChatProviderState({
   }, []);
 
   const currentProviderModelOptions = useMemo(
-    () => providerModelCatalog[provider]?.OPTIONS ?? [],
-    [provider, providerModelCatalog],
+    // The model in use stays, switched off or not, so the composer can name it.
+    () => (providerModelCatalog[provider]?.OPTIONS ?? [])
+      .filter((option) => !option.isDisabled || option.value === currentProviderModel),
+    [currentProviderModel, provider, providerModelCatalog],
   );
   const currentProviderSupportsCompact = useMemo(
     () => getSupportsCompactForProvider(provider),
@@ -1284,6 +1299,7 @@ export function useChatProviderState({
     const response = await api.providers.updateModel(targetProvider, existing.recordId, input);
     const result = await readModelMutationResponse(response);
     applyProviderCatalog(targetProvider, result.models);
+    renameModelInPresets(targetProvider, existing.value, result.model.value);
 
     if (providerModels[targetProvider] === existing.value) {
       setStoredProviderModel(targetProvider, result.model.value);
@@ -1376,8 +1392,9 @@ export function useChatProviderState({
     update: updateCustomModel,
     remove: removeCustomModel,
     setCustomModelsOnly,
+    applyCatalog: applyProviderCatalog,
     refresh: refreshProviderModels,
-  }), [createCustomModel, refreshProviderModels, removeCustomModel, setCustomModelsOnly, updateCustomModel]);
+  }), [applyProviderCatalog, createCustomModel, refreshProviderModels, removeCustomModel, setCustomModelsOnly, updateCustomModel]);
 
   return {
     provider,
@@ -1404,6 +1421,7 @@ export function useChatProviderState({
     providerModelActions,
     selectProviderModel,
     selectProviderEffort,
+    applyModelPreset,
     seedSessionSelection,
     savesPickOnSession,
     resolvePermissionModeForProvider,

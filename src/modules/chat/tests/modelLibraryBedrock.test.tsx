@@ -33,6 +33,7 @@ const createActions = (refresh: ProviderModelActions['refresh']) => ({
   update: async () => {},
   remove: async () => {},
   setCustomModelsOnly: async () => {},
+  applyCatalog: () => {},
   refresh,
 }) satisfies ProviderModelActions;
 
