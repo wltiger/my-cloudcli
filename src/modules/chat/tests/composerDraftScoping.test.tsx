@@ -30,6 +30,7 @@ vi.mock('@/shared/api', () => {
   const okJson = (data: unknown) => Promise.resolve({ ok: true, json: async () => data });
   return {
     api: {
+      searchFiles: () => okJson({ entries: [], hasMore: false, coverage: 'complete' }),
       user: {
         drafts: () => okJson({ success: true, drafts: [] }),
         saveDraft: () => okJson({ success: true }),
