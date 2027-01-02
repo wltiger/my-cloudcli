@@ -5,11 +5,16 @@ import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 
+import { createDocumentLinkComponents } from '@/modules/code-editor/markdown/documentLinks';
 import MarkdownCodeBlock from '@/modules/code-editor/markdown/MarkdownCodeBlock';
+import { keepFileUrl } from '@/shared/fileReference';
 import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
+import type { MarkdownPreviewDocument } from '@/shared/types';
 
 type MarkdownPreviewProps = {
   content: string;
+  /** Where `content` is on disk; absent for a text that is no file yet. */
+  document?: MarkdownPreviewDocument;
 };
 
 const markdownPreviewComponents: Components = {
@@ -21,11 +26,6 @@ const markdownPreviewComponents: Components = {
     <blockquote className="my-2 border-l-4 border-gray-300 pl-4 italic text-gray-600 dark:border-gray-600 dark:text-gray-400">
       {children}
     </blockquote>
-  ),
-  a: ({ href, children }) => (
-    <a href={href} className="text-blue-600 hover:underline dark:text-blue-400" target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
   ),
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
@@ -42,7 +42,11 @@ const markdownPreviewComponents: Components = {
 };
 
 /** Used by the prd-editor module, and by CodeEditorSurface inside code-editor, to render markdown source as formatted preview output. */
-export default function MarkdownPreview({ content }: MarkdownPreviewProps) {
+export default function MarkdownPreview({ content, document }: MarkdownPreviewProps) {
+  const components = useMemo(
+    () => ({ ...markdownPreviewComponents, ...createDocumentLinkComponents(document) }),
+    [document],
+  );
   const remarkPlugins = useMemo(() => [remarkGfm, [remarkMath, { singleDollarTextMath: false }]] as any, []);
   const rehypePlugins = useMemo(() => [rehypeKatex], []);
   // remark-math only knows `$$`. The TeX delimiters `\(…\)` and `\[…\]` are
@@ -54,7 +58,8 @@ export default function MarkdownPreview({ content }: MarkdownPreviewProps) {
     <ReactMarkdown
       remarkPlugins={remarkPlugins}
       rehypePlugins={rehypePlugins}
-      components={markdownPreviewComponents}
+      components={components}
+      urlTransform={keepFileUrl}
     >
       {source}
     </ReactMarkdown>

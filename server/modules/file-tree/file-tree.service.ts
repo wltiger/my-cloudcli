@@ -112,7 +112,11 @@ function resolvePathInsideProject(projectRoot: string, targetPath: string): stri
  * itself is on that share. Also used by the File Tree browse service.
  */
 export function resolveReadablePath(projectRoot: string, targetPath: string): string {
-  const resolvedPath = path.resolve(projectRoot, targetPath);
+  // Windows paths start with a drive; `/src/a.ts` there means the project's.
+  const isFromProjectRoot = process.platform === 'win32' && /^[\\/](?![\\/])/.test(targetPath);
+  const resolvedPath = isFromProjectRoot
+    ? path.join(path.resolve(projectRoot), targetPath)
+    : path.resolve(projectRoot, targetPath);
   if (
     (isNetworkPath(targetPath) || isNetworkPath(resolvedPath))
     && !isInsideDirectory(projectRoot, resolvedPath)

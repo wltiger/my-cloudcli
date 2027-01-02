@@ -48,6 +48,11 @@ export function isExternalHref(href?: string): boolean {
   return !!href && (/^(https?:|mailto:|tel:|data:)/i.test(href) || href.startsWith('#'));
 }
 
+/** Images the browser can load on its own. Anything else is a file and has to be fetched with the auth header. */
+export function isBrowserLoadableSrc(src: string): boolean {
+  return /^(https?:|data:|blob:)/i.test(src);
+}
+
 /** Markdown hrefs are URLs, while the server needs a filesystem path. Decode once at this boundary; repeated decoding would rename literal `%20` files. */
 export function decodeFileHref(value: string): string {
   // Match one UTF-8 character at a time so a literal percent or an invalid
@@ -98,6 +103,13 @@ export function parseFileHref(href: string): FileReference {
 /** The file an image address names. An image has no line to go to. */
 export function parseFileSrc(src: string): string {
   return readFileUrl(src.trim()).replace(/^(?:\.\/)+/, '');
+}
+
+/** A path written in a document, from the folder that document is in; a full one stays as it is. The server makes sense of any `..` in it. */
+export function fromDocument(path: string, documentPath: string): string {
+  return /^(?:(?:[a-z]:)?[\\/]|~[\\/])/i.test(path)
+    ? path
+    : documentPath.slice(0, Math.max(documentPath.lastIndexOf('/'), documentPath.lastIndexOf('\\')) + 1) + path;
 }
 
 /** Given to react-markdown as its `urlTransform`: its own filter empties `D:/…`, `file:///…` and `foo.ts:12` as unsafe links. */

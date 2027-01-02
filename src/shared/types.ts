@@ -1143,6 +1143,14 @@ export type CodeEditorGotoTarget = {
   line: number;
 };
 
+/** Where the document in a Markdown preview lives, so that its relative links and images can be found (fork). Built by CodeEditor; a preview without one, such as a PRD, shows them as text. */
+export type MarkdownPreviewDocument = {
+  projectId?: string;
+  // The file's own path as the server read it; its folder is where relative addresses start.
+  path: string;
+  onOpenFile: (path: string, line: number | null) => void;
+};
+
 /** The category of browser-renderable media a file maps to, used by the code editor to decide whether to show an inline image, PDF, video or audio preview instead of a text buffer. */
 export type PreviewKind = 'image' | 'pdf' | 'video' | 'audio';
 

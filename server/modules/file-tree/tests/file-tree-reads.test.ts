@@ -167,6 +167,14 @@ test('a project that is itself on a network path can be read', { skip: !IS_WINDO
   );
 });
 
+test('a path without a drive starts at the project root', { skip: !IS_WINDOWS }, async () => {
+  await withDirectories(async (projectRoot) => {
+    await fsPromises.writeFile(path.join(projectRoot, 'logo.svg'), '<svg/>', 'utf8');
+    const { service } = createService(projectRoot);
+    assert.equal((await service.readTextFile('project-1', '/logo.svg')).path, path.join(projectRoot, 'logo.svg'));
+  });
+});
+
 test('a path in other letter case than the project root can be saved', { skip: !IS_WINDOWS }, async () => {
   await withDirectories(async (projectRoot) => {
     const notesPath = path.join(projectRoot, 'Notes.md');

@@ -30,6 +30,10 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
   // compared against it to tell whether closing or switching files would
   // discard edits; nothing else in the app knows that baseline.
   const [savedContent, setSavedContent] = useState('');
+  // Where the server read the file, written as its system writes it. `file.path`
+  // is only what the file was opened by, and can be relative. Null until the
+  // file is read, and for a diff, which needs no read.
+  const [documentPath, setDocumentPath] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -66,6 +70,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
       try {
         setLoading(true);
         setIsBinary(false);
+        setDocumentPath(null);
         // Any save still in flight or failed belongs to the previous file.
         setSaving(false);
         setSaveError(null);
@@ -103,11 +108,12 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
         // Read through readApiJson so the API's own explanation reaches the
         // pane — a directory, a path outside the project root, a missing file.
         // The bare status showed all of those as an opaque "403 Forbidden".
-        const data = await readApiJson<{ content: string }>(response);
+        const data = await readApiJson<{ content: string; path?: string }>(response);
         if (isStaleLoad()) {
           return;
         }
         applyLoadedContent(data.content);
+        setDocumentPath(data.path ?? null);
       } catch (error) {
         if (isStaleLoad()) {
           return;
@@ -223,6 +229,7 @@ export const useCodeEditorDocument = ({ file, projectPath }: UseCodeEditorDocume
 
   return {
     content,
+    documentPath,
     setContent,
     loading,
     saving,

@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ImageOff } from 'lucide-react';
 
-import { api } from '@/shared/api';
-import { parseFileSrc } from '@/shared/fileReference';
+import { isBrowserLoadableSrc, parseFileSrc } from '@/shared/fileReference';
+import { useProjectImage } from '@/shared/hooks/useProjectImage';
 import { useMarkdownWorkspaceProjectId } from '@/modules/chat/context/MarkdownWorkspaceContext';
 import { ChatMessageImage, ImageLightbox } from '@/modules/chat/transcript/ChatMessageImages';
 
@@ -13,70 +13,6 @@ type MarkdownImageProps = {
   alt?: string;
   title?: string;
 };
-
-// Sources the browser can load on its own. Anything else is a workspace file
-// reference and has to go through the authenticated project files route.
-const isBrowserLoadableSrc = (src: string): boolean => /^(https?:|data:|blob:)/i.test(src);
-
-type LoadedImage = { key: string; url: string | null; failed: boolean };
-
-/**
- * Resolves a markdown image src to something an <img> can display. Web, data
- * and blob URLs pass through untouched; workspace paths are fetched as blobs
- * (a bare <img src> cannot carry the auth header) and exposed as object URLs.
- */
-function useMarkdownImageSrc(src: string, projectId: string | null): { src: string | null; failed: boolean } {
-  const passthrough = isBrowserLoadableSrc(src);
-  // Keyed by what was requested so a src change reads as "loading" until the
-  // new fetch settles, without resetting state synchronously in the effect.
-  const key = `${projectId ?? ''}:${src}`;
-  const [loaded, setLoaded] = useState<LoadedImage | null>(null);
-
-  useEffect(() => {
-    if (passthrough || !projectId) {
-      return;
-    }
-
-    let objectUrl: string | null = null;
-    const controller = new AbortController();
-
-    const load = async () => {
-      try {
-        const response = await api.readFileBlob(projectId, parseFileSrc(src), { signal: controller.signal });
-        if (!response.ok) {
-          setLoaded({ key, url: null, failed: true });
-          return;
-        }
-        const blob = await response.blob();
-        objectUrl = URL.createObjectURL(blob);
-        setLoaded({ key, url: objectUrl, failed: false });
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') {
-          return;
-        }
-        setLoaded({ key, url: null, failed: true });
-      }
-    };
-
-    void load();
-
-    return () => {
-      controller.abort();
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, [key, passthrough, projectId, src]);
-
-  if (passthrough) {
-    return { src, failed: false };
-  }
-  if (!projectId) {
-    return { src: null, failed: true };
-  }
-  const current = loaded && loaded.key === key ? loaded : null;
-  return { src: current?.url ?? null, failed: current?.failed ?? false };
-}
 
 /**
  * `img` renderer for chat markdown. Shows images the model references by
@@ -102,7 +38,9 @@ function WorkspaceMarkdownImage({ node: _node, src, alt, title }: MarkdownImageP
   const { t } = useTranslation();
   const projectId = useMarkdownWorkspaceProjectId();
   const source = src ?? '';
-  const { src: resolved, failed } = useMarkdownImageSrc(source, projectId);
+  const isOnWeb = isBrowserLoadableSrc(source);
+  const { url, failed } = useProjectImage(projectId, isOnWeb ? null : parseFileSrc(source));
+  const resolved = isOnWeb ? source : url;
   const [expanded, setExpanded] = useState(false);
 
   if (!source) {

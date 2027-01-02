@@ -9,7 +9,7 @@ import { useTheme } from '@/shared/context/ThemeContext';
 import { useCodeEditorDocument } from '@/modules/code-editor/hooks/useCodeEditorDocument';
 import { useCodeEditorSettings } from '@/modules/code-editor/hooks/useCodeEditorSettings';
 import { useEditorKeyboardShortcuts } from '@/modules/code-editor/hooks/useEditorKeyboardShortcuts';
-import type { CodeEditorFile, CodeEditorGotoTarget } from '@/shared/types';
+import type { CodeEditorFile, CodeEditorGotoTarget, MarkdownPreviewDocument } from '@/shared/types';
 import { createMinimapExtension, createScrollToFirstChunkExtension, getLanguageExtensions } from '@/modules/code-editor/utils/editorExtensions';
 import { getEditorStyles } from '@/modules/code-editor/utils/editorStyles';
 import { createEditorToolbarPanelExtension } from '@/modules/code-editor/utils/editorToolbarPanel';
@@ -49,6 +49,15 @@ export default function CodeEditor({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showDiff, setShowDiff] = useState(Boolean(file.diffInfo));
   const [markdownPreview, setMarkdownPreview] = useState(false);
+  // The file object last rendered, to notice a new request to open something.
+  // One that asks for a line leaves the preview, which has no lines to go to.
+  const [shownFile, setShownFile] = useState(file);
+  if (shownFile !== file) {
+    setShownFile(file);
+    if (file.line) {
+      setMarkdownPreview(false);
+    }
+  }
 
   // The code editor follows the app-wide theme; it has no theme of its own.
   const { isDarkMode } = useTheme();
@@ -62,6 +71,7 @@ export default function CodeEditor({
 
   const {
     content,
+    documentPath,
     setContent,
     loading,
     saving,
@@ -117,6 +127,13 @@ export default function CodeEditor({
     () => (file.line ? { line: file.line } : null),
     [file],
   );
+
+  const { openFileInEditor } = paletteOps;
+  const previewDocument = useMemo<MarkdownPreviewDocument>(() => ({
+    projectId: fileProjectId,
+    path: documentPath ?? file.path,
+    onOpenFile: openFileInEditor,
+  }), [documentPath, file.path, fileProjectId, openFileInEditor]);
 
   const isMarkdownFile = useMemo(() => {
     const extension = file.name.split('.').pop()?.toLowerCase();
@@ -301,7 +318,8 @@ export default function CodeEditor({
       <div className={outerContainerClassName}>
         <div className={innerContainerClassName}>
           <CodeEditorHeader
-            file={file}
+            // Shown and copied the way the system CloudCLI runs on writes it.
+            file={documentPath ? { ...file, path: documentPath } : file}
             isSidebar={isSidebar}
             isFullscreen={isFullscreen}
             isMarkdownFile={isMarkdownFile}
@@ -353,6 +371,7 @@ export default function CodeEditor({
               showLineNumbers={showLineNumbers}
               extensions={extensions}
               gotoTarget={gotoTarget}
+              previewDocument={previewDocument}
             />
           </div>
 

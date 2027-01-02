@@ -15,7 +15,7 @@ import type {
   FileTreeSearchCoverage,
   FileTreeServiceDependencies,
 } from '@/shared/types.js';
-import { FORBIDDEN_WORKSPACE_PATHS, isInsideDirectory, normalizeProjectPath } from '@/shared/utils.js';
+import { FORBIDDEN_WORKSPACE_PATHS, isInsideDirectory, isNetworkPath, normalizeProjectPath } from '@/shared/utils.js';
 
 // The search index holds one short record per entry, so these bound the memory
 // and the disk work a very broad project (a home directory) can cost.
@@ -117,17 +117,12 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
    * means it was written in full, so only that very path will do: a file that
    * merely has the same name is a different one.
    */
-  function readReference(projectRoot: string, reference: string): { target: string; isExact: boolean } {
+  function readReference(reference: string): { target: string; isExact: boolean } {
     if (/^~([\\/]|$)/.test(reference)) {
       return { target: path.join(dependencies.homeDirectory, reference.slice(1)), isExact: true };
     }
-    if (/^[a-z]:[\\/]/i.test(reference)) {
+    if (/^[a-z]:[\\/]/i.test(reference) || path.isAbsolute(reference) || isNetworkPath(reference)) {
       return { target: reference, isExact: true };
-    }
-    if (/^[\\/]/.test(reference) && path.isAbsolute(reference)) {
-      // Windows paths start with a drive; `/src/a.ts` there means the project's.
-      const isProjectPath = process.platform === 'win32' && !/^[\\/]{2}/.test(reference);
-      return { target: isProjectPath ? path.join(projectRoot, reference) : reference, isExact: true };
     }
     return { target: toForwardSlashes(reference).replace(/^(\.\/)+/, ''), isExact: false };
   }
@@ -447,7 +442,7 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
       }
 
       const projectRoot = await readProjectRoot(projectId);
-      const { target, isExact } = readReference(projectRoot, writtenReference);
+      const { target, isExact } = readReference(writtenReference);
       const exactPath = resolveReadablePath(projectRoot, target);
       if (!isExact) {
         await assertProjectRootExists(projectRoot);
