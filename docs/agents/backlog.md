@@ -159,3 +159,6 @@
 - 【项目】前端测试断言元素不存在时，用 `assert.ok(!screen.queryByText(…))` · 1 次（2026-12-30）
   现象：`assert.equal(screen.queryByText('src'), null)` 放在 `waitFor` 里，失败时 node:assert 把整棵 DOM 打印出来，worker 内存耗尽，只报 `Channel closed`，看不出是哪条断言。
   拟写：- In vitest files never hand a DOM node to `assert.equal`: on failure node:assert prints the whole DOM, which inside `waitFor` ends as an out-of-memory `Channel closed`. Use `assert.ok(!screen.queryByText(…))`.
+- 【项目】前端测试里不要清空模块缓存再重新导入大组件，改成替换掉它用的 hook · 1 次（2027-01-02）
+  现象：`revealInFileManager.test.tsx` 每条用例都 `vi.resetModules()` 再 `await import('FileTree')`，单独跑通过，跑全量时超过 5 秒超时；改成 `vi.mock` 掉 `useFileManager` 后只要 0.3 秒。
+  拟写：- In vitest files do not call `vi.resetModules()` and import a large component again in each case: alone it passes, in a full run it goes past the 5 s limit. Mock the hook that holds the module state instead; where a fresh module is the point of the case, give it its own timeout.
