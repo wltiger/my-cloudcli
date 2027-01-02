@@ -95,9 +95,15 @@ function WorkspaceMain({
     isMobile,
   });
 
-  // Resolves bare/partial file references (e.g. links inside chat messages) to
-  // real project files before opening them in the in-app editor.
-  const resolvedFileOpen = useFileOpenResolver(selectedProject, handleFileOpen);
+  // Directories cannot be read as text: reveal them in the file tree instead.
+  const revealInFileTree = useCallback((directoryPath: string) => {
+    setActiveTab('files');
+    setRevealDirectory({ path: directoryPath });
+  }, [setActiveTab]);
+
+  // Resolves file references (e.g. links inside chat messages) to real files
+  // before opening them in the in-app editor, and folders to the file tree.
+  const resolvedFileOpen = useFileOpenResolver(selectedProject, handleFileOpen, revealInFileTree);
 
   useEffect(() => {
     if (!shouldShowTasksTab && activeTab === 'tasks') {
@@ -129,11 +135,9 @@ function WorkspaceMain({
     resolvedFileOpen(filePath, undefined, line);
   }, [resolvedFileOpen]);
 
-  // Directories cannot be read as text: reveal them in the file tree instead.
   const openDirectory = useCallback((directoryPath: string) => {
-    setActiveTab('files');
-    setRevealDirectory({ path: directoryPath });
-  }, [setActiveTab]);
+    resolvedFileOpen(directoryPath);
+  }, [resolvedFileOpen]);
 
   // Stable arguments keep usePaletteOpsRegister's effect from tearing down and
   // rewriting the whole palette registry on every render.

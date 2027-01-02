@@ -1,6 +1,7 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { api } from '@/shared/api';
+import { toProjectRelative } from '@/shared/fileReference';
 import type { Project } from '@/shared/types';
 
 // `diffInfo` is intentionally `any` so this resolver can wrap editor handlers
@@ -9,36 +10,41 @@ type OnFileOpen = (filePath: string, diffInfo?: any, line?: number | null) => vo
 
 const normalize = (value: string): string => value.replace(/\\/g, '/');
 
-// Backslashes are already normalized above, so a Windows path arrives as
-// `C:/…`; counting it as absolute lets a Windows server resolve it as-is and a
-// POSIX one answer an honest 404 instead of opening some other file.
-const isAbsoluteRef = (value: string): boolean => /^(\/|[A-Za-z]:\/)/.test(value);
+type ResolvedReference = { path: string; type: 'file' | 'directory' } | { path: null; type: null };
 
-// References inside chat messages are often bare basenames (`foo.ts`) or partial
-// paths (`utils/foo.ts`) rather than full paths; the server looks for the file
-// they mean in the whole project.
-const findProjectFile = async (projectId: string | undefined, ref: string): Promise<string | null> => {
+const NOT_FOUND: ResolvedReference = { path: null, type: null };
+
+// References inside chat messages are bare basenames (`foo.ts`), partial paths
+// (`utils/foo.ts`) or full ones; only the server knows which file or folder
+// each of them means, on a machine whose system may not be this browser's.
+const findReference = async (projectId: string | undefined, ref: string): Promise<ResolvedReference> => {
   if (!projectId || !ref) {
-    return null;
+    return NOT_FOUND;
   }
   try {
     const response = await api.resolveFileReference(projectId, ref);
-    return response.ok ? ((await response.json()) as { path: string | null }).path : null;
+    return response.ok ? await response.json() as ResolvedReference : NOT_FOUND;
   } catch {
-    return null;
+    return NOT_FOUND;
   }
 };
 
 /**
- * Wraps an `onFileOpen` handler so a possibly bare/partial file reference is
- * resolved against the project's files before the file is opened in the in-app
- * editor.
+ * Wraps an `onFileOpen` handler so a file reference is looked up by the server
+ * before it is opened in the in-app editor. A folder of the project goes to
+ * `onDirectoryOpen`, by its path from the project root. What cannot be placed
+ * opens in the editor as it was written, which then says what is wrong with it.
  */
 export function useFileOpenResolver(
   selectedProject: Project | null | undefined,
   onFileOpen: OnFileOpen,
+  onDirectoryOpen: (directoryPath: string) => void,
 ): OnFileOpen {
   const projectId = selectedProject?.projectId;
+  const projectRoot = selectedProject?.fullPath || selectedProject?.path || '';
+  // Counts the references asked for: a slow answer must not replace what was
+  // opened after it.
+  const requestRef = useRef(0);
 
   return useCallback(
     (filePath: string, diffInfo?: any, line?: number | null) => {
@@ -46,19 +52,19 @@ export function useFileOpenResolver(
       // link text can carry surrounding whitespace, which the API would take as
       // part of the filename and answer with a 404.
       const ref = normalize(filePath).trim();
-      // An absolute path already names one exact file: matching it against the
-      // tree can only send it somewhere else — `/home/user/.config/NOTES.md`
-      // used to fall through to the filename match and silently open the
-      // project's own `NOTES.md`. A path that exists is unaffected; one that no
-      // longer does now reports that instead of opening a same-named file.
-      if (isAbsoluteRef(ref)) {
-        onFileOpen(ref, diffInfo, line);
-        return;
-      }
-      void findProjectFile(projectId, ref).then((match) => {
-        onFileOpen(match ?? ref, diffInfo, line);
+      const request = ++requestRef.current;
+      void findReference(projectId, ref).then(({ path, type }) => {
+        if (request !== requestRef.current) {
+          return;
+        }
+        const directory = type === 'directory' ? toProjectRelative(path, projectRoot) : null;
+        if (directory !== null) {
+          onDirectoryOpen(directory);
+          return;
+        }
+        onFileOpen(path ?? ref, diffInfo, line);
       });
     },
-    [projectId, onFileOpen],
+    [projectId, projectRoot, onFileOpen, onDirectoryOpen],
   );
 }

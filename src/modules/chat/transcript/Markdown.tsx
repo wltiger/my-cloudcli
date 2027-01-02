@@ -10,12 +10,21 @@ import { useTranslation } from 'react-i18next';
 
 import { MermaidDiagram } from '@/modules/code-editor';
 import { useChatProseClassName } from '@/shared/hooks/useChatTypography';
+import { InlinePathContext } from '@/modules/chat/context/InlinePathContext';
+import { FileReferenceLink, useInlinePathProps } from '@/modules/chat/transcript/FileReference';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
 import { normalizeInlineCodeFences } from '@/modules/chat/utils/chatFormatting';
 import { normalizeLatexDelimiters } from '@/shared/latexDelimiters';
+import {
+  decodeFileHref,
+  isExternalHref,
+  keepFileUrl,
+  looksLikeFilePath,
+  parseFileHref,
+  parseFileText,
+} from '@/shared/fileReference';
 import { copyTextToClipboard } from '@/shared/utils';
 import { SyntaxHighlighter } from '@/shared/syntaxHighlighter';
-import { usePaletteOps } from '@/modules/command-palette';
 import { buildSyntaxTheme } from '@/modules/chat/utils/syntaxHighlightTheme';
 import type { PrismStyleSheet } from '@/modules/chat/utils/syntaxHighlightTheme';
 import { isQuoteAttribution, parseQuoteSourceHref } from '@/modules/chat/utils/quoteReply';
@@ -88,52 +97,6 @@ const readQuoteReference = (blockquote: HTMLElement): QuoteReference => {
     quote,
     sessionId: sourceLink?.getAttribute(QUOTE_SOURCE_SESSION_ATTRIBUTE) ?? null,
   };
-};
-
-// Links to the wider web (or in-page anchors) keep normal browser navigation;
-// everything else is treated as a workspace file reference.
-const isExternalHref = (href?: string): boolean =>
-  !!href && (/^(https?:|mailto:|tel:|data:)/i.test(href) || href.startsWith('#'));
-
-// Read the trailing `:line` / `:line:col` suffix so the editor can reveal it.
-// Both this and stripLineSuffix are anchored at the end, so callers pass an
-// already-trimmed reference.
-const lineFromRef = (value: string): number | null => {
-  const match = value.match(/:(\d+)(?::\d+)?$/);
-  return match ? Number(match[1]) : null;
-};
-
-// Strip a trailing `:line` / `:line:col` suffix (e.g. `src/foo.ts:130`).
-const stripLineSuffix = (value: string): string => value.replace(/:\d+(?::\d+)?$/, '');
-
-// Markdown hrefs are URLs, while the editor needs a filesystem path. Decode
-// once at this boundary; repeated decoding would rename literal `%20` files.
-const decodeFileHref = (value: string): string => {
-  // Match one UTF-8 character at a time so a literal percent or an invalid
-  // byte sequence cannot prevent valid escapes elsewhere from decoding.
-  return value.replace(
-    /%(?:[0-7][\da-f]|[cd][\da-f]%[89ab][\da-f]|e[\da-f](?:%[89ab][\da-f]){2}|f[0-4](?:%[89ab][\da-f]){3})/gi,
-    (encodedCharacter) => {
-      try {
-        return decodeURIComponent(encodedCharacter);
-      } catch {
-        // Preserve invalid UTF-8 (including overlong or surrogate encodings).
-        return encodedCharacter;
-      }
-    },
-  );
-};
-
-// A usable file path contains a separator or a filename with an extension.
-const looksLikeFilePath = (value?: string): value is string => {
-  if (!value) {
-    return false;
-  }
-  const cleaned = stripLineSuffix(value.trim());
-  if (!cleaned || cleaned === '#') {
-    return false;
-  }
-  return /[\\/]/.test(cleaned) || /\.[a-z0-9]+$/i.test(cleaned);
 };
 
 // Extract plain text from link children so a reference rendered only as link
@@ -250,13 +213,16 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
   // react-markdown v9+ dropped the `inline` prop: block code is whatever the
   // `pre` renderer hands us (forceBlock). Multiline is kept as a safety net.
   const shouldInline = !forceBlock && !/[\r\n]/.test(raw);
+  const pathProps = useInlinePathProps(shouldInline ? raw : null);
 
   if (shouldInline) {
     return (
       <code
-        className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] text-foreground ${className || ''
-          }`}
+        className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] ${pathProps.role
+          ? 'text-blue-600 [cursor:pointer] hover:underline dark:text-blue-400'
+          : 'text-foreground'} ${className || ''}`}
         {...props}
+        {...pathProps}
       >
         {children}
       </code>
@@ -447,7 +413,6 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
     [breaks, hasMath],
   );
   const rehypePlugins = useMemo(() => (hasMath ? [rehypeKatex] : EMPTY_PLUGINS), [hasMath]);
-  const { openFileInEditor, openDirectory } = usePaletteOps();
 
   const components = useMemo(
     () => ({
@@ -457,7 +422,9 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
           <SourceLinkedQuote onQuoteClick={onQuoteClick}>{quoteChildren}</SourceLinkedQuote>
         ),
       } : {}),
-      a: ({ href, children: linkChildren }: { href?: string; children?: React.ReactNode }) => {
+      a: ({ href, children }: { href?: string; children?: React.ReactNode }) => {
+        // The link is the control; a path in its text must not be a second one.
+        const linkChildren = <InlinePathContext.Provider value={false}>{children}</InlinePathContext.Provider>;
         // A quote's attribution link names a session, not a file. Checked
         // first because `/session/<id>` would otherwise pass for a path.
         const quoteSourceSessionId = onQuoteClick ? parseQuoteSourceHref(href) : null;
@@ -484,39 +451,19 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
 
         // Prefer the href when it is a real path; otherwise fall back to the
         // link text, since models often emit `[src/foo.ts]()` with an empty href.
-        const linkText = childrenToText(linkChildren);
-        // Classify a decoded copy, retaining the original for line metadata.
-        const fileRef = looksLikeFilePath(href && decodeFileHref(href))
-          ? href
-          : looksLikeFilePath(linkText) ? linkText : undefined;
-
-        if (fileRef && !isExternalHref(href)) {
-          return (
-            <a
-              href={href || fileRef}
-              className="cursor-pointer text-blue-600 hover:underline dark:text-blue-400"
-              onClick={(event) => {
-                event.preventDefault();
-                // Normalized once for every branch below: the href arrives
-                // trimmed from the parser, but the link-text fallback keeps a
-                // trailing space (``[`src/foo.ts:12` ]()``), and that space
-                // defeats the `$`-anchored suffix strip.
-                const reference = fileRef.trim();
-                // Strip line metadata before decoding so an encoded colon in
-                // a filename is not mistaken for a line suffix. Link text is
-                // already literal text and must not be URL-decoded.
-                const path = stripLineSuffix(reference);
-                const filePath = href === fileRef ? decodeFileHref(path) : path;
-                if (filePath.endsWith('/')) {
-                  openDirectory(filePath);
-                  return;
-                }
-                openFileInEditor(filePath, lineFromRef(reference));
-              }}
-            >
-              {linkChildren}
-            </a>
-          );
+        if (!isExternalHref(href)) {
+          const linkText = childrenToText(children);
+          if (href && (looksLikeFilePath(decodeFileHref(href)) || !looksLikeFilePath(linkText))) {
+            return <FileReferenceLink href={href} reference={parseFileHref(href)}>{linkChildren}</FileReferenceLink>;
+          }
+          if (looksLikeFilePath(linkText)) {
+            // Link text is already literal text and must not be URL-decoded.
+            return (
+              <FileReferenceLink href={href || linkText} reference={parseFileText(linkText)}>{linkChildren}</FileReferenceLink>
+            );
+          }
+          // No address left to go to: as a link it would open this app again.
+          return <>{linkChildren}</>;
         }
 
         return (
@@ -531,11 +478,16 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
         );
       },
     }),
-    [openFileInEditor, openDirectory, onQuoteClick],
+    [onQuoteClick],
   );
 
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components as any}>
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      components={components as any}
+      urlTransform={keepFileUrl}
+    >
       {content}
     </ReactMarkdown>
   );

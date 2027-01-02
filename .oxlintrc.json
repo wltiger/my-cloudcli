@@ -106,7 +106,8 @@
           "src/shared/syntaxHighlighter.ts",
           "src/shared/latexDelimiters.ts",
           "src/shared/spokenSessionNames.ts",
-          "src/shared/serverClock.ts"
+          "src/shared/serverClock.ts",
+          "src/shared/fileReference.ts"
         ],
         "mode": "file"
       },
