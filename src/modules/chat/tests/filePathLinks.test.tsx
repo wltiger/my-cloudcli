@@ -47,9 +47,11 @@ test.each([
 });
 
 test('a link with no address and no path in its text is plain text', () => {
-  const { container } = render(<Markdown>{'[备注]() 和 [危险](javascript:alert(1))'}</Markdown>);
+  const { container } = render(
+    <Markdown>{'[备注]() 和 [危险](javascript:alert(1)) 和 [javascript:alert(1)//]()'}</Markdown>,
+  );
   assert.equal(container.querySelector('a'), null);
-  assert.match(container.textContent ?? '', /备注 和 危险/);
+  assert.match(container.textContent ?? '', /备注 和 危险 和 javascript:alert\(1\)/);
 });
 
 test('a path in inline code opens by click and by Enter', () => {
@@ -103,12 +105,28 @@ test('a path in a quoted block opens the file, not the source of the quote', () 
   assert.equal(onQuoteClick.mock.calls.length, 0);
 });
 
-test('a path in the text of a question is not a control of its own', () => {
+test('a path in an option of a question is not a control of its own', () => {
   const onPick = vi.fn();
-  render(<button type="button" onClick={onPick}><AskQuestionText text="保留 `server/`" /></button>);
+  const { container } = render(
+    <button type="button" onClick={onPick}><AskQuestionText text="保留 `server/`，见 [目录](server/)" /></button>,
+  );
+  assert.equal(container.querySelector('a'), null);
   const code = screen.getByText('server/');
   assert.equal(code.getAttribute('role'), null);
   fireEvent.click(code);
   assert.equal(onPick.mock.calls.length, 1);
   assert.equal(openDirectory.mock.calls.length, 0);
+});
+
+test('a file the question itself names opens, and Enter on it does not answer the question', () => {
+  const onPanelKey = vi.fn();
+  render(
+    <div onKeyDown={onPanelKey}><AskQuestionText canOpenFiles text="先看 [方案](plan.md) 和 `src/foo.ts`" /></div>,
+  );
+  fireEvent.click(screen.getByText('方案'));
+  const code = screen.getByText('src/foo.ts');
+  fireEvent.keyDown(code, { key: 'Enter' });
+  fireEvent.keyDown(screen.getByText('方案'), { key: 'Enter' });
+  assert.deepEqual(openFileInEditor.mock.calls, [['plan.md', null], ['src/foo.ts', null]]);
+  assert.equal(onPanelKey.mock.calls.length, 0);
 });

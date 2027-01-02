@@ -410,6 +410,35 @@ export function isNetworkPath(candidatePath: string): boolean {
   return /^[\\/]{2}/.test(candidatePath);
 }
 
+/**
+ * Resolves a path the File Tree services may look at: any file on this machine,
+ * because an agent's message points at files outside the project too. Used for
+ * reading a file, for finding the one a message means and for showing it in the
+ * file manager. The writing endpoints check against the project root instead, so
+ * nothing out there can be changed.
+ *
+ * A network path throws 403 `NETWORK_PATH_NOT_ALLOWED` before any filesystem
+ * call, unless the project itself is on that share. On Windows, where a full
+ * path starts with a drive, `/src/a.ts` starts at the project root.
+ */
+export function resolveReadablePath(projectRoot: string, targetPath: string): string {
+  const resolvedRoot = path.resolve(projectRoot);
+  const isFromProjectRoot = process.platform === 'win32' && /^[\\/](?![\\/])/.test(targetPath);
+  const resolvedPath = isFromProjectRoot
+    ? path.join(resolvedRoot, targetPath)
+    : path.resolve(resolvedRoot, targetPath);
+  const isInProject = path.relative(resolvedRoot, resolvedPath) === ''
+    || isInsideDirectory(resolvedRoot, resolvedPath);
+  if (!isInProject && (isNetworkPath(targetPath) || isNetworkPath(resolvedPath))) {
+    throw new AppError('Files on a network path cannot be opened', {
+      statusCode: 403,
+      code: 'NETWORK_PATH_NOT_ALLOWED',
+    });
+  }
+
+  return resolvedPath;
+}
+
 function stripWindowsLongPathPrefix(inputPath: string): string {
   if (inputPath.startsWith('\\\\?\\UNC\\')) {
     return `\\\\${inputPath.slice('\\\\?\\UNC\\'.length)}`;

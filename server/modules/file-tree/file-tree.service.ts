@@ -13,8 +13,8 @@ import {
   AppError,
   FORBIDDEN_WORKSPACE_PATHS,
   isInsideDirectory,
-  isNetworkPath,
   normalizeProjectPath,
+  resolveReadablePath,
 } from '@/shared/utils.js';
 
 const HARD_EXCLUDED_DIRECTORY_NAMES = new Set([
@@ -98,30 +98,6 @@ function resolvePathInsideProject(projectRoot: string, targetPath: string): stri
   const resolvedPath = path.resolve(projectRoot, targetPath);
   if (!isInsideDirectory(projectRoot, resolvedPath)) {
     throw createFileTreeError('Path must be under project root', 403, 'PATH_OUTSIDE_PROJECT');
-  }
-
-  return resolvedPath;
-}
-
-/**
- * Resolves a path the viewer may look at: any file on this machine, because an
- * agent's message points at files outside the project too. The writing endpoints
- * keep using `resolvePathInsideProject`, so nothing out there can be changed.
- *
- * A network path is refused before any filesystem call, unless the project
- * itself is on that share. Also used by the File Tree browse service.
- */
-export function resolveReadablePath(projectRoot: string, targetPath: string): string {
-  // Windows paths start with a drive; `/src/a.ts` there means the project's.
-  const isFromProjectRoot = process.platform === 'win32' && /^[\\/](?![\\/])/.test(targetPath);
-  const resolvedPath = isFromProjectRoot
-    ? path.join(path.resolve(projectRoot), targetPath)
-    : path.resolve(projectRoot, targetPath);
-  if (
-    (isNetworkPath(targetPath) || isNetworkPath(resolvedPath))
-    && !isInsideDirectory(projectRoot, resolvedPath)
-  ) {
-    throw createFileTreeError('Files on a network path cannot be opened', 403, 'NETWORK_PATH_NOT_ALLOWED');
   }
 
   return resolvedPath;

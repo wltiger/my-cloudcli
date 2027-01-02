@@ -6,12 +6,11 @@ import { CopyIcon, CornerUpLeftIcon, FileTextIcon, FolderOpenIcon } from 'lucide
 import type { LucideIcon } from 'lucide-react';
 
 import { PathMenuContext } from '@/modules/chat/context/PathMenuContext';
-import type { PathMenuRequest } from '@/modules/chat/context/PathMenuContext';
 import { useOpenFileReference } from '@/modules/chat/hooks/useOpenFileReference';
-import { copyableRelativePath, findFileReference } from '@/shared/fileReference';
-import type { FoundReference } from '@/shared/fileReference';
+import { findFileReference } from '@/shared/api';
+import { copyableRelativePath } from '@/shared/fileReference';
 import { useFileManager } from '@/shared/hooks/useFileManager';
-import type { Project } from '@/shared/types';
+import type { FoundReference, PathMenuRequest, Project } from '@/shared/types';
 import { copyTextToClipboard } from '@/shared/utils';
 
 /** The gap kept between the menu and the edge of the window. */
@@ -138,9 +137,10 @@ function PathMenu({ request, project, onClose }: PathMenuProps) {
       key: 'open',
       label: t('pathMenu.open'),
       icon: FileTextIcon,
-      // Also for a path that was not found: the editor says what is wrong with it.
+      // The file the menu shows; one that was not found opens as it was
+      // written, and the editor says what is wrong with it.
       onSelect: () => {
-        openFileReference(reference);
+        openFileReference(path ? { path, line: reference.line } : reference);
         onClose();
       },
     },
@@ -204,15 +204,25 @@ type PathMenuProviderProps = {
 
 /** Mounted by chat's ChatInterface around the transcript, so that every path in it shares one menu. */
 export function PathMenuProvider({ project, children }: PathMenuProviderProps) {
+  const projectId = project?.projectId;
   // The open menu, or null. `id` tells two openings on the same path apart.
-  const [openMenu, setOpenMenu] = useState<{ id: number; request: PathMenuRequest } | null>(null);
+  const [openMenu, setOpenMenu] = useState<{ id: number; projectId?: string; request: PathMenuRequest } | null>(null);
   const nextIdRef = useRef(0);
+  // Its path belongs to the project it was opened in.
+  if (openMenu && openMenu.projectId !== projectId) {
+    setOpenMenu(null);
+  }
 
   const requestMenu = useCallback((request: PathMenuRequest) => {
     nextIdRef.current += 1;
-    setOpenMenu({ id: nextIdRef.current, request });
-  }, []);
-  const closeMenu = useCallback(() => setOpenMenu(null), []);
+    setOpenMenu({ id: nextIdRef.current, projectId, request });
+  }, [projectId]);
+  // By id: a menu whose copy or start finishes late must not close the next one.
+  const openId = openMenu?.id;
+  const closeMenu = useCallback(
+    () => setOpenMenu((current) => (current?.id === openId ? null : current)),
+    [openId],
+  );
 
   return (
     <PathMenuContext.Provider value={requestMenu}>

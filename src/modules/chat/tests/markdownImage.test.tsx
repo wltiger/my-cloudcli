@@ -62,6 +62,18 @@ test('a leading ./ is dropped before asking the server', async () => {
   assert.equal(readFileBlob.mock.calls[0][1], 'out/captura.png');
 });
 
+test.each([
+  ['![图](D:/shots/a.png)', 'D:/shots/a.png'],
+  ['![图](<D:/我 的/图 1.png>)', 'D:/我 的/图 1.png'],
+  ['![图](file:///d:/shots/a.png)', 'd:/shots/a.png'],
+  ['![图](../shots/a%2520b.png)', '../shots/a%20b.png'],
+])('%s is asked for by its path, decoded once', async (markdown, path) => {
+  readFileBlob.mockResolvedValue({ ok: true, blob: async () => new Blob(['png']) });
+  const { findByRole } = renderInProject(markdown);
+  await findByRole('img');
+  assert.deepEqual(readFileBlob.mock.calls.map((call) => call[1]), [path]);
+});
+
 test('web URLs are left to the browser', () => {
   const { getByRole } = renderInProject('![logo](https://example.com/logo.png)');
 

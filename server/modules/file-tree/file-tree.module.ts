@@ -20,6 +20,7 @@ import type {
   FileTreeWorkspaceGateway,
 } from '@/shared/types.js';
 import {
+  IS_PLATFORM,
   WORKSPACES_ROOT,
   readUploadMaxFileSizeMegabytes,
   resolveReadOnlyRootPath,
@@ -160,7 +161,8 @@ fileTreeRoutes.use(createFileTreeBrowseRouter(
       addresses: Object.values(os.networkInterfaces()).flatMap((addresses) => addresses ?? [])
         .map(({ address }) => address),
       hostname: os.hostname(),
-      hasDesktop: process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
+      hasDesktop: !IS_PLATFORM
+        && (process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
     }),
     platform: process.platform,
     now: Date.now,

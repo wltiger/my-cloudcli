@@ -126,6 +126,8 @@ test('a path is made relative to its project whatever the slashes and letter cas
   assert.equal(toProjectRelative('/home/me/apple/a.ts', '/home/me/app'), null);
   assert.equal(toProjectRelative('D:\\a.ts', 'D:\\'), 'a.ts');
   assert.equal(toProjectRelative('/a.ts', '/'), 'a.ts');
+  // Two folders, except on Windows.
+  assert.equal(toProjectRelative('/home/me/App/src', '/home/me/app'), null);
 });
 
 test('a relative path is copied with the slashes of the path it comes from', () => {

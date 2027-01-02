@@ -13,6 +13,7 @@ import type { FileTreeBrowseServices, FileTreeFileSystem, FileTreeStats } from '
 import { AppError } from '@/shared/utils.js';
 
 const PROJECT_ROOT = path.resolve('browse-test-project');
+const SHARE_ROOT = '\\\\host\\share\\project';
 const HOME_DIRECTORY = path.resolve('browse-test-home');
 const IS_WINDOWS = process.platform === 'win32';
 /** Each way to write a share, a pipe or a device that Windows would go and ask for. */
@@ -49,6 +50,7 @@ function createFixture(root: FakeFolder, options: {
   /** Files and folders outside the project, by absolute path. */
   outside?: Record<string, FakeFolder | string>;
   isProjectMissing?: boolean;
+  projectRoot?: string;
 } = {}) {
   const readDirectories: string[] = [];
   /** Every path the service looked at. */
@@ -111,7 +113,7 @@ function createFixture(root: FakeFolder, options: {
     service: createFileTreeBrowseService({
       fileSystem,
       homeDirectory: HOME_DIRECTORY,
-      projects: { getProjectPathById: (projectId) => (projectId === 'project-1' ? PROJECT_ROOT : null) },
+      projects: { getProjectPathById: (projectId) => (projectId === 'project-1' ? options.projectRoot ?? PROJECT_ROOT : null) },
       logger: { error: () => undefined },
       maximumIndexedEntries: options.maximumIndexedEntries,
       indexWaitMs: options.indexWaitMs,
@@ -454,6 +456,15 @@ test('resolveFileReference refuses a network path without looking at it', async 
     await assert.rejects(resolveReference(service, reference), hasCode('NETWORK_PATH_NOT_ALLOWED'), reference);
   }
   assert.deepEqual(touchedPaths, []);
+});
+
+test('resolveFileReference finds the root of a project that is on a share', { skip: !IS_WINDOWS }, async () => {
+  const { service } = createFixture({}, { projectRoot: SHARE_ROOT, outside: { [SHARE_ROOT]: {} } });
+
+  for (const reference of ['.', SHARE_ROOT, 'src/..']) {
+    assert.deepEqual(await resolveReference(service, reference), { path: SHARE_ROOT, type: 'directory' }, reference);
+  }
+  await assert.rejects(resolveReference(service, '../other'), hasCode('NETWORK_PATH_NOT_ALLOWED'));
 });
 
 test('browse routes parse the query and map service errors', async () => {

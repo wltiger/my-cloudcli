@@ -22,7 +22,7 @@ URL.createObjectURL = vi.fn(() => 'blob:mock-image');
 URL.revokeObjectURL = vi.fn();
 
 const onOpenFile = vi.fn();
-const scrolledTo: string[] = [];
+const scrolledTo: Element[] = [];
 
 beforeEach(() => {
   onOpenFile.mockReset();
@@ -30,13 +30,13 @@ beforeEach(() => {
   readFileBlob.mockResolvedValue({ ok: true, blob: async () => new Blob(['png']) });
   scrolledTo.length = 0;
   Element.prototype.scrollIntoView = function scrollIntoView() {
-    scrolledTo.push(`${this.tagName}:${this.textContent}`);
+    scrolledTo.push(this);
   };
 });
 
 const DOCUMENT = { projectId: 'p1', path: 'D:\\code\\app\\docs\\guide.md', onOpenFile };
-const renderPreview = (content: string, document: typeof DOCUMENT | undefined = DOCUMENT) => render(
-  <div className="prose"><MarkdownPreview content={content} document={document} /></div>,
+const renderPreview = (content: string, sourceFile = DOCUMENT) => render(
+  <div className="prose"><MarkdownPreview content={content} sourceFile={sourceFile} /></div>,
 );
 
 test.each([
@@ -80,7 +80,10 @@ test('a link to a heading scrolls to it, by the names GitHub gives headings', ()
   for (const name of ['一', '二', '三', '四']) {
     assert.equal(fireEvent.click(screen.getByRole('link', { name })), false, name);
   }
-  assert.deepEqual(scrolledTo, ['H2:安装 步骤', 'H2:安装 步骤', "H3:What's new in v2?"]);
+  const headings = screen.getAllByRole('heading');
+  assert.equal(headings.length, 3);
+  // By position: the first two read the same.
+  assert.deepEqual(scrolledTo.map((element) => headings.indexOf(element as HTMLElement)), [0, 1, 2]);
 });
 
 test('an image is read from the folder of the document', async () => {

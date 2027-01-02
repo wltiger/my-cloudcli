@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ShieldAlertIcon } from 'lucide-react';
 
-import type { PendingPermissionRequest } from '@/shared/types';
+import type { PendingPermissionRequest, QuestionQueue } from '@/shared/types';
 import { buildClaudeToolPermissionEntry, formatToolInputForDisplay } from '@/modules/chat/utils/chatPermissions';
 import { getClaudeSettings } from '@/modules/chat/utils/chatStorage';
 import { getPermissionPanel, registerPermissionPanel } from '@/modules/chat/tools/configs/permissionPanelRegistry';
@@ -10,7 +10,6 @@ import { AskUserQuestionPanel } from '@/modules/chat/tools/InteractiveRenderers/
 import { McpElicitationPanel } from '@/modules/chat/tools/InteractiveRenderers/McpElicitationPanel';
 import { MCP_ELICITATION_TOOL_NAME, SAFARI_IME_RACE_WINDOW_MS } from '@/shared/constants';
 import { isQuestionPanelRequest } from '@/modules/chat/hooks/useQuestionQueue';
-import type { QuestionQueue } from '@/modules/chat/hooks/useQuestionQueue';
 import { QuestionSlot } from '@/modules/chat/composer/QuestionSlot';
 import {
   Confirmation,

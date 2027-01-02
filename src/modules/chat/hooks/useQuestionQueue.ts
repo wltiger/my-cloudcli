@@ -1,15 +1,7 @@
 import { useState } from 'react';
 
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
-import type { PendingPermissionRequest } from '@/shared/types';
-
-/** The groups of questions waiting for an answer, of which one is on screen. */
-export type QuestionQueue = {
-  current: PendingPermissionRequest | null;
-  /** How many more there are besides the current one. */
-  waitingCount: number;
-  showNext: () => void;
-};
+import type { PendingPermissionRequest, QuestionQueue } from '@/shared/types';
 
 /** A Codex question that Codex does not wait for; the input box stays usable beside it. */
 export function isAsyncQuestion(request: PendingPermissionRequest): boolean {

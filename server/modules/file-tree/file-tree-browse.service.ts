@@ -6,7 +6,6 @@ import {
   includeEntryByFallbackDirectoryNames,
   permissionBitsToRwx,
   readErrorCode,
-  resolveReadablePath,
   type FileTreeEntryFilter,
 } from '@/modules/file-tree/file-tree.service.js';
 import type {
@@ -15,7 +14,13 @@ import type {
   FileTreeSearchCoverage,
   FileTreeServiceDependencies,
 } from '@/shared/types.js';
-import { FORBIDDEN_WORKSPACE_PATHS, isInsideDirectory, isNetworkPath, normalizeProjectPath } from '@/shared/utils.js';
+import {
+  FORBIDDEN_WORKSPACE_PATHS,
+  isInsideDirectory,
+  isNetworkPath,
+  normalizeProjectPath,
+  resolveReadablePath,
+} from '@/shared/utils.js';
 
 // The search index holds one short record per entry, so these bound the memory
 // and the disk work a very broad project (a home directory) can cost.

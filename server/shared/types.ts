@@ -1962,8 +1962,9 @@ export type FileTreeSearchCoverage = 'complete' | 'indexing' | 'capped';
  * replacement for `listProjectFiles` in the UI, which refuses a large project).
  *
  * `listDirectory` returns one folder's own entries, without `children`.
- * `searchFiles` and `resolveFileReference` cover the whole project and never
- * look at hidden entries. Consumed by the File Tree browse routes.
+ * `searchFiles` covers the whole project and never looks at hidden entries.
+ * `resolveFileReference` tries the path as written first, hidden or not, and
+ * only then searches by the same rules. Consumed by the File Tree browse routes.
  */
 export type FileTreeBrowseServices = {
   listDirectory(input: {
@@ -2008,8 +2009,8 @@ export type FileTreeConnection = {
 
 /**
  * This machine, as the File Tree reveal service compares a connection with it.
- * `hasDesktop` is false on a Linux server without a graphical session, where a
- * file manager has nowhere to open.
+ * `hasDesktop` is false where a file manager has nowhere to open: on a Linux
+ * server without a graphical session, and in the hosted platform mode.
  */
 export type FileTreeMachine = {
   addresses: string[];

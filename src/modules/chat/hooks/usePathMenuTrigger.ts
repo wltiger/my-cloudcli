@@ -2,17 +2,12 @@ import { useContext, useEffect, useRef } from 'react';
 import type { HTMLAttributes, MouseEvent, TouchEvent } from 'react';
 
 import { PathMenuContext } from '@/modules/chat/context/PathMenuContext';
-import type { FileReference } from '@/shared/fileReference';
+import { isSelectionIn } from '@/modules/chat/utils/selectionIn';
+import type { FileReference } from '@/shared/types';
 
 const LONG_PRESS_DURATION_MS = 500;
 // A press that drifts further than this is a scroll, not a long press.
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
-
-/** Whether selected text reaches into `element`. */
-function isSelectionIn(element: Element): boolean {
-  const selection = window.getSelection();
-  return !!selection && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(element);
-}
 
 /**
  * What an element needs to open the menu of the path it shows: on a right

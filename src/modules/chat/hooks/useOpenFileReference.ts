@@ -1,5 +1,5 @@
 import { usePaletteOps } from '@/modules/command-palette';
-import type { FileReference } from '@/shared/fileReference';
+import type { FileReference } from '@/shared/types';
 
 /** Opens what a message names: a trailing slash makes it a folder, unless the server finds otherwise. */
 export function useOpenFileReference(): (reference: FileReference) => void {

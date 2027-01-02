@@ -3,6 +3,7 @@ import {
   getStoredAuthToken,
   storeAuthToken,
 } from '@/shared/authToken';
+import type { FoundReference } from '@/shared/types';
 import { IS_PLATFORM } from '@/shared/utils';
 import { readVoiceConfig, voiceConfigHeaders } from '@/shared/voiceConfig';
 import { readVoiceStreamConfig } from '@/shared/voiceStreamConfig';
@@ -766,4 +767,24 @@ export function synthesizeVoice(text: string, signal: AbortSignal): Promise<Resp
   }
 
   return api.voice.tts(text, { headers: voiceConfigHeaders(), signal });
+}
+
+/**
+ * Asks the server which file or folder a path in a message means (fork). It is a
+ * bare name (`foo.ts`), a partial path (`utils/foo.ts`) or a full one, on a
+ * machine whose system may not be this browser's. Anything that goes wrong
+ * counts as not found: opening the path then shows the reason. Used by the
+ * chat's path menu and by the project-workspace module.
+ */
+export async function findFileReference(projectId: string | undefined, path: string): Promise<FoundReference> {
+  const notFound: FoundReference = { path: null, type: null };
+  if (!projectId || !path) {
+    return notFound;
+  }
+  try {
+    const response = await api.resolveFileReference(projectId, path);
+    return response.ok ? await response.json() as FoundReference : notFound;
+  } catch {
+    return notFound;
+  }
 }

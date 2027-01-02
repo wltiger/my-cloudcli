@@ -14,7 +14,7 @@ import type { MarkdownPreviewDocument } from '@/shared/types';
 type MarkdownPreviewProps = {
   content: string;
   /** Where `content` is on disk; absent for a text that is no file yet. */
-  document?: MarkdownPreviewDocument;
+  sourceFile?: MarkdownPreviewDocument;
 };
 
 const markdownPreviewComponents: Components = {
@@ -42,10 +42,10 @@ const markdownPreviewComponents: Components = {
 };
 
 /** Used by the prd-editor module, and by CodeEditorSurface inside code-editor, to render markdown source as formatted preview output. */
-export default function MarkdownPreview({ content, document }: MarkdownPreviewProps) {
+export default function MarkdownPreview({ content, sourceFile }: MarkdownPreviewProps) {
   const components = useMemo(
-    () => ({ ...markdownPreviewComponents, ...createDocumentLinkComponents(document) }),
-    [document],
+    () => ({ ...markdownPreviewComponents, ...createDocumentLinkComponents(sourceFile) }),
+    [sourceFile],
   );
   const remarkPlugins = useMemo(() => [remarkGfm, [remarkMath, { singleDollarTextMath: false }]] as any, []);
   const rehypePlugins = useMemo(() => [rehypeKatex], []);

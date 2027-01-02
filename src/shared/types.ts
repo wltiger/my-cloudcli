@@ -1113,6 +1113,27 @@ export type PermissionPanelProps = {
   ) => void;
 };
 
+/** The groups of questions waiting for an answer, of which one is on screen (fork). Built by chat's useQuestionQueue for the composer and the permission banner. */
+export type QuestionQueue = {
+  current: PendingPermissionRequest | null;
+  // How many more there are besides the current one.
+  waitingCount: number;
+  showNext: () => void;
+};
+
+// ---------------------------
+
+//----------------- FILE REFERENCES ------------
+
+/** A file or folder as a message or document names it, with the line it asks for (fork). Made by `src/shared/fileReference.ts`; which file it is, only the server can tell. */
+export type FileReference = { path: string; line: number | null };
+
+/** What the server found for a path, written the way its system writes it (fork). Returned by `findFileReference` in `src/shared/api.ts`. */
+export type FoundReference = { path: string; type: 'file' | 'directory' } | { path: null; type: null };
+
+/** A path in a chat message whose menu was asked for, and where on the screen (fork). */
+export type PathMenuRequest = { reference: FileReference; x: number; y: number };
+
 // ---------------------------
 
 //----------------- CODE EDITOR ------------

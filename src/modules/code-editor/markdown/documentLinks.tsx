@@ -32,11 +32,11 @@ function scrollToAnchor(event: MouseEvent<HTMLAnchorElement>, name: string): voi
 
 /**
  * The link and image renderers of the Markdown preview (fork). Both read a
- * local address from the folder of `document`. Without one (a PRD is no file
+ * local address from the folder of `sourceFile`. Without one (a PRD is no file
  * yet) there is nothing to read from, so only the text of a local link and the
  * description of a local image are shown.
  */
-export function createDocumentLinkComponents(document?: MarkdownPreviewDocument): Components {
+export function createDocumentLinkComponents(sourceFile?: MarkdownPreviewDocument): Components {
   return {
     a: ({ href, children }) => {
       if (href?.startsWith('#')) {
@@ -60,7 +60,7 @@ export function createDocumentLinkComponents(document?: MarkdownPreviewDocument)
           </a>
         );
       }
-      if (!href || !document) {
+      if (!href || !sourceFile) {
         return <>{children}</>;
       }
       return (
@@ -70,7 +70,7 @@ export function createDocumentLinkComponents(document?: MarkdownPreviewDocument)
           onClick={(event) => {
             event.preventDefault();
             const { path, line } = parseFileHref(href);
-            document.onOpenFile(fromDocument(path, document.path), line);
+            sourceFile.onOpenFile(fromDocument(path, sourceFile.path), line);
           }}
         >
           {children}
@@ -79,7 +79,7 @@ export function createDocumentLinkComponents(document?: MarkdownPreviewDocument)
     },
     img: ({ src, alt, title }) => (
       typeof src === 'string' && src
-        ? <DocumentImage src={src} alt={alt ?? ''} title={title} document={document} />
+        ? <DocumentImage src={src} alt={alt ?? ''} title={title} sourceFile={sourceFile} />
         : null
     ),
   };

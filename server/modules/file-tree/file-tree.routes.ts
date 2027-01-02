@@ -17,6 +17,7 @@ type UploadedRequest = Request & {
   files?: Express.Multer.File[];
 };
 
+/** The parsed JSON body, or an empty object. Also used by the File Tree browse routes. */
 export function readBody(request: Request): Record<string, unknown> {
   return typeof request.body === 'object' && request.body !== null
     ? request.body as Record<string, unknown>

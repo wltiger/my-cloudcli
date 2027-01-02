@@ -16,7 +16,7 @@ import type { Project } from '@/shared/types';
 const mocks = vi.hoisted(() => ({
   openFileInEditor: vi.fn(),
   openDirectory: vi.fn(),
-  resolveFileReference: vi.fn(),
+  findFileReference: vi.fn(),
   fileManagerStatus: vi.fn(),
   revealInFileManager: vi.fn(),
   copyTextToClipboard: vi.fn(),
@@ -27,8 +27,8 @@ vi.mock('@/modules/command-palette', () => ({
 }));
 vi.mock('@/shared/api', async (importOriginal) => ({
   ...await importOriginal<Record<string, unknown>>(),
+  findFileReference: mocks.findFileReference,
   api: {
-    resolveFileReference: mocks.resolveFileReference,
     fileManagerStatus: mocks.fileManagerStatus,
     revealInFileManager: mocks.revealInFileManager,
   },
@@ -50,11 +50,11 @@ const REVEAL = 'pathMenu.reveal';
 const project: Project = { projectId: 'p1', displayName: 'app', fullPath: 'd:\\code\\app' };
 
 const answer = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body });
-const found = (path: string, type = 'file') => answer({ path, type });
+const found = (path: string, type = 'file') => ({ path, type });
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset());
-  mocks.resolveFileReference.mockResolvedValue(found('D:\\code\\app\\src\\foo.ts'));
+  mocks.findFileReference.mockResolvedValue(found('D:\\code\\app\\src\\foo.ts'));
   mocks.fileManagerStatus.mockResolvedValue(answer({ available: true }));
   mocks.revealInFileManager.mockResolvedValue(answer({ success: true, opened: true }));
   mocks.copyTextToClipboard.mockResolvedValue(true);
@@ -65,11 +65,12 @@ afterEach(() => {
   window.getSelection()?.removeAllRanges();
 });
 
-const renderMessage = (markdown = '改了 `src/foo.ts:12`') => render(
-  <PathMenuProvider project={project}>
+const message = (markdown: string, current = project) => (
+  <PathMenuProvider project={current}>
     <Markdown>{markdown}</Markdown>
-  </PathMenuProvider>,
+  </PathMenuProvider>
 );
+const renderMessage = (markdown = '改了 `src/foo.ts:12`') => render(message(markdown));
 const isDisabled = (name: string) => (screen.getByRole('menuitem', { name }) as HTMLButtonElement).disabled;
 const rightClick = (text: string) => fireEvent.contextMenu(screen.getByText(text), { clientX: 20, clientY: 20 });
 
@@ -78,11 +79,19 @@ test('the menu shows the path that was found and copies it', async () => {
   const isNativeMenuKept = rightClick('src/foo.ts:12');
   assert.equal(isNativeMenuKept, false);
   await screen.findByText('D:\\code\\app\\src\\foo.ts');
-  assert.deepEqual(mocks.resolveFileReference.mock.calls, [['p1', 'src/foo.ts']]);
+  assert.deepEqual(mocks.findFileReference.mock.calls, [['p1', 'src/foo.ts']]);
 
   fireEvent.click(screen.getByRole('menuitem', { name: COPY_ABSOLUTE }));
   await waitFor(() => assert.ok(!screen.queryByRole('menu')));
   assert.deepEqual(mocks.copyTextToClipboard.mock.calls, [['D:\\code\\app\\src\\foo.ts']]);
+});
+
+test('opening from the menu opens the file it shows, at the line that was asked for', async () => {
+  renderMessage();
+  rightClick('src/foo.ts:12');
+  await screen.findByText('D:\\code\\app\\src\\foo.ts');
+  fireEvent.click(screen.getByRole('menuitem', { name: OPEN }));
+  assert.deepEqual(mocks.openFileInEditor.mock.calls, [['D:\\code\\app\\src\\foo.ts', 12]]);
 });
 
 test('the relative path is written with the slashes of that path', async () => {
@@ -94,7 +103,7 @@ test('the relative path is written with the slashes of that path', async () => {
 });
 
 test('a file outside the project has no relative path to copy', async () => {
-  mocks.resolveFileReference.mockResolvedValue(found('C:\\Users\\me\\.claude\\CLAUDE.md'));
+  mocks.findFileReference.mockResolvedValue(found('C:\\Users\\me\\.claude\\CLAUDE.md'));
   renderMessage('[说明](~/.claude/CLAUDE.md)');
   rightClick('说明');
   await screen.findByText('C:\\Users\\me\\.claude\\CLAUDE.md');
@@ -104,7 +113,7 @@ test('a file outside the project has no relative path to copy', async () => {
 
 test('while the server looks, and when it finds nothing, only opening is offered', async () => {
   let respond: (response: unknown) => void = () => undefined;
-  mocks.resolveFileReference.mockImplementation(() => new Promise((resolve) => { respond = resolve; }));
+  mocks.findFileReference.mockImplementation(() => new Promise((resolve) => { respond = resolve; }));
   renderMessage();
   rightClick('src/foo.ts:12');
   assert.ok(screen.getByText('pathMenu.looking'));
@@ -113,7 +122,7 @@ test('while the server looks, and when it finds nothing, only opening is offered
     assert.equal(isDisabled(name), true, name);
   }
 
-  await act(async () => respond(answer({ path: null, type: null })));
+  await act(async () => respond({ path: null, type: null }));
   assert.ok(screen.getByText('pathMenu.notFound'));
   for (const name of [COPY_ABSOLUTE, COPY_RELATIVE, REVEAL]) {
     assert.equal(isDisabled(name), true, name);
@@ -125,7 +134,7 @@ test('while the server looks, and when it finds nothing, only opening is offered
 
 test('a late answer for a closed menu does not reach the next one', async () => {
   const responses: Array<(response: unknown) => void> = [];
-  mocks.resolveFileReference.mockImplementation(() => new Promise((resolve) => { responses.push(resolve); }));
+  mocks.findFileReference.mockImplementation(() => new Promise((resolve) => { responses.push(resolve); }));
   renderMessage('`src/a.ts` `src/b.ts`');
   rightClick('src/a.ts');
   fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -137,7 +146,50 @@ test('a late answer for a closed menu does not reach the next one', async () => 
   assert.ok(!screen.queryByText('D:\\code\\app\\src\\a.ts'));
 });
 
-test('showing it in the file manager is offered on this machine only', async () => {
+test('an action that finishes late closes its own menu, not the next one', async () => {
+  let finish: (response: unknown) => void = () => undefined;
+  mocks.revealInFileManager.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  renderMessage('`src/a.ts` `src/b.ts`');
+  rightClick('src/a.ts');
+  await screen.findByText('D:\\code\\app\\src\\foo.ts');
+  fireEvent.click(await screen.findByRole('menuitem', { name: REVEAL }));
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  rightClick('src/b.ts');
+  await act(async () => finish(answer({ success: true, opened: true })));
+  assert.ok(screen.getByRole('menu'));
+});
+
+test('a menu goes with the project it was opened in', async () => {
+  const markdown = '`src/foo.ts`';
+  const view = render(message(markdown));
+  rightClick('src/foo.ts');
+  await screen.findByText('D:\\code\\app\\src\\foo.ts');
+  view.rerender(message(markdown, { ...project, projectId: 'p2' }));
+  assert.ok(!screen.queryByRole('menu'));
+  view.rerender(message(markdown));
+  assert.ok(!screen.queryByRole('menu'), 'and does not come back with it');
+});
+
+test('a browser on another machine does not get "show in file manager"', async () => {
+  // A fresh copy of everything: the real hook keeps the answer it once got.
+  vi.resetModules();
+  mocks.fileManagerStatus.mockResolvedValue(answer({ available: false }));
+  const fresh = {
+    ...await import('@/modules/chat/transcript/PathMenu'),
+    ...await import('@/modules/chat/transcript/Markdown'),
+  };
+  render(
+    <fresh.PathMenuProvider project={project}><fresh.Markdown>{'`src/foo.ts`'}</fresh.Markdown></fresh.PathMenuProvider>,
+  );
+  rightClick('src/foo.ts');
+  await screen.findByText('D:\\code\\app\\src\\foo.ts');
+  await waitFor(() => assert.equal(mocks.fileManagerStatus.mock.calls.length, 1));
+  await act(async () => { await Promise.resolve(); });
+  assert.equal(screen.getAllByRole('menuitem').length, 3);
+  assert.ok(!screen.queryByRole('menuitem', { name: REVEAL }));
+}, 20_000);
+
+test('showing it in the file manager passes on the path that was found', async () => {
   renderMessage();
   rightClick('src/foo.ts:12');
   await screen.findByText('D:\\code\\app\\src\\foo.ts');

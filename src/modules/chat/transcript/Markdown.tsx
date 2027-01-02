@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import { MermaidDiagram } from '@/modules/code-editor';
 import { useChatProseClassName } from '@/shared/hooks/useChatTypography';
-import { InlinePathContext } from '@/modules/chat/context/InlinePathContext';
+import { FilePathContext } from '@/modules/chat/context/FilePathContext';
 import { useInlinePathProps } from '@/modules/chat/hooks/useInlinePathProps';
 import { FileReferenceLink } from '@/modules/chat/transcript/FileReferenceLink';
 import { MarkdownImage } from '@/modules/chat/transcript/MarkdownImage';
@@ -220,7 +220,7 @@ const CodeBlock = ({ node: _node, className, children, forceBlock, ...props }: C
     return (
       <code
         className={`whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.875em] ${pathProps.role
-          ? 'text-blue-600 [cursor:pointer] hover:underline dark:text-blue-400'
+          ? 'text-blue-600 [cursor:pointer] hover:underline dark:text-blue-400 [@media(pointer:coarse)]:select-none'
           : 'text-foreground'} ${className || ''}`}
         {...props}
         {...pathProps}
@@ -425,7 +425,7 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
       } : {}),
       a: ({ href, children }: { href?: string; children?: React.ReactNode }) => {
         // The link is the control; a path in its text must not be a second one.
-        const linkChildren = <InlinePathContext.Provider value={false}>{children}</InlinePathContext.Provider>;
+        const linkChildren = <FilePathContext.Provider value={false}>{children}</FilePathContext.Provider>;
         // A quote's attribution link names a session, not a file. Checked
         // first because `/session/<id>` would otherwise pass for a path.
         const quoteSourceSessionId = onQuoteClick ? parseQuoteSourceHref(href) : null;
@@ -450,14 +450,17 @@ function MarkdownBodyRenderer({ children, breaks = false, onQuoteClick }: Omit<M
           );
         }
 
-        // Prefer the href when it is a real path; otherwise fall back to the
-        // link text, since models often emit `[src/foo.ts]()` with an empty href.
+        // Anything else names a file. By its address, unless only the text looks
+        // like a path: models often emit `[src/foo.ts]()` with an empty href.
+        // An address that is no path either (`[license](LICENSE)`) still is a
+        // file: followed by the browser, it would open this app again.
         if (!isExternalHref(href)) {
           const linkText = childrenToText(children);
           if (href && (looksLikeFilePath(decodeFileHref(href)) || !looksLikeFilePath(linkText))) {
             return <FileReferenceLink href={href} reference={parseFileHref(href)}>{linkChildren}</FileReferenceLink>;
           }
-          if (looksLikeFilePath(linkText)) {
+          // The text goes through the same filter as an address, since it is used as one.
+          if (looksLikeFilePath(linkText) && keepFileUrl(linkText.trim())) {
             // Link text is already literal text and must not be URL-decoded.
             return (
               <FileReferenceLink href={href || linkText} reference={parseFileText(linkText)}>{linkChildren}</FileReferenceLink>

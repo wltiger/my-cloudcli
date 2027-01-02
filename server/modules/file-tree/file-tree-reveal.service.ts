@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { createFileTreeError, resolveReadablePath } from '@/modules/file-tree/file-tree.service.js';
+import { createFileTreeError } from '@/modules/file-tree/file-tree.service.js';
 import type {
   FileTreeConnection,
   FileTreeFileManagerCommand,
@@ -9,7 +9,7 @@ import type {
   FileTreeRevealServices,
   FileTreeServiceDependencies,
 } from '@/shared/types.js';
-import { normalizeProjectPath } from '@/shared/utils.js';
+import { normalizeProjectPath, resolveReadablePath } from '@/shared/utils.js';
 
 /** A double click, or two tabs at once, must not open two windows. */
 const REOPEN_AFTER_MS = 1_000;
@@ -37,7 +37,8 @@ function normalizeAddress(address: string): string {
  * Whether the browser runs on this very machine, so that a window opened here
  * is one its user sees. All three must hold: the connection comes from this
  * machine, nothing says it was passed on, and the page was asked for by one of
- * this machine's own names (a tunnel keeps its public one).
+ * this machine's own names (a tunnel keeps its public one). Exported for the
+ * File Tree tests, which go through the addresses one by one.
  */
 export function isLocalConnection(connection: FileTreeConnection, machine: FileTreeMachine): boolean {
   const ownAddresses = machine.addresses.map(normalizeAddress);
@@ -62,6 +63,7 @@ export function isLocalConnection(connection: FileTreeConnection, machine: FileT
  * file. The Windows arguments are already quoted and must be passed on as they
  * are: `explorer` reads its own command line, and quoting `/select,"…"` once
  * more makes it open the wrong folder for a path with a space or a comma.
+ * Exported for the File Tree tests, which cover the systems they do not run on.
  */
 export function readFileManagerCommand(
   platform: NodeJS.Platform,

@@ -13,10 +13,10 @@ import type { Project } from '@/shared/types';
  * was written, which then says what is wrong with it.
  */
 
-const resolveFileReference = vi.fn();
+const findFileReference = vi.fn();
 
 vi.mock('@/shared/api', () => ({
-  api: { resolveFileReference: (...args: unknown[]) => resolveFileReference(...args) },
+  findFileReference: (...args: unknown[]) => findFileReference(...args),
 }));
 
 const { useFileOpenResolver } = await import('@/modules/project-workspace/hooks/useFileOpenResolver');
@@ -36,27 +36,29 @@ const foundDirectories: Record<string, string> = {
 };
 
 const setup = () => {
-  resolveFileReference.mockReset();
-  resolveFileReference.mockImplementation(async (_projectId: string, reference: string) => ({
-    ok: true,
-    json: async () => {
-      const directory = foundDirectories[reference];
-      const file = found[reference];
-      return directory ? { path: directory, type: 'directory' } : { path: file ?? null, type: file ? 'file' : null };
-    },
-  }));
+  findFileReference.mockReset();
+  findFileReference.mockImplementation(async (_projectId: string, reference: string) => {
+    const directory = foundDirectories[reference];
+    const file = found[reference];
+    return directory ? { path: directory, type: 'directory' } : { path: file ?? null, type: file ? 'file' : null };
+  });
   const onFileOpen = vi.fn();
   const onDirectoryOpen = vi.fn();
-  const { result } = renderHook(() => useFileOpenResolver(project, onFileOpen, onDirectoryOpen));
-  return { resolve: result.current, onFileOpen, onDirectoryOpen };
+  const { result, rerender } = renderHook(
+    (current: Project) => useFileOpenResolver(current, onFileOpen, onDirectoryOpen),
+    { initialProps: project },
+  );
+  return { resolve: result.current, onFileOpen, onDirectoryOpen, rerender };
 };
+
+const settle = () => new Promise((done) => { setTimeout(done, 0); });
 
 test('an absolute path the server cannot find reaches the editor as it was written', async () => {
   const { resolve, onFileOpen } = setup();
   resolve('/home/odoo/.claude/CLAUDE.md');
   await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
   assert.equal(onFileOpen.mock.calls[0][0], '/home/odoo/.claude/CLAUDE.md');
-  assert.deepEqual(resolveFileReference.mock.calls, [['p1', '/home/odoo/.claude/CLAUDE.md']]);
+  assert.deepEqual(findFileReference.mock.calls, [['p1', '/home/odoo/.claude/CLAUDE.md']]);
 });
 
 test('the path opens the way the server writes it', async () => {
@@ -80,14 +82,32 @@ test('a folder of the project goes to the tree, one outside it to the editor', a
 
 test('the last reference clicked wins when an earlier one is answered late', async () => {
   const { resolve, onFileOpen } = setup();
-  let answerFirst: (response: unknown) => void = () => undefined;
-  resolveFileReference.mockImplementationOnce(() => new Promise((done) => { answerFirst = done; }));
+  let answerFirst: (found: unknown) => void = () => undefined;
+  findFileReference.mockImplementationOnce(() => new Promise((done) => { answerFirst = done; }));
   resolve('slow.ts');
   resolve('foo.ts');
   await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
-  answerFirst({ ok: true, json: async () => ({ path: `${ROOT}/slow.ts`, type: 'file' }) });
-  await new Promise((done) => { setTimeout(done, 0); });
+  answerFirst({ path: `${ROOT}/slow.ts`, type: 'file' });
+  await settle();
   assert.deepEqual(onFileOpen.mock.calls.map((call) => call[0]), [`${ROOT}/src/foo.ts`]);
+});
+
+test('an answer for the project that was open before opens nothing', async () => {
+  const { resolve, onFileOpen, rerender } = setup();
+  let answer: (found: unknown) => void = () => undefined;
+  findFileReference.mockImplementationOnce(() => new Promise((done) => { answer = done; }));
+  resolve('slow.ts');
+  rerender({ projectId: 'p2', displayName: 'other', fullPath: '/home/odoo/workspace/other' });
+  answer({ path: `${ROOT}/slow.ts`, type: 'file' });
+  await settle();
+  assert.equal(onFileOpen.mock.calls.length, 0);
+});
+
+test('the reference reaches the server as it was written', async () => {
+  const { resolve, onFileOpen } = setup();
+  resolve('src\\gone.ts');
+  await waitFor(() => assert.equal(onFileOpen.mock.calls.length, 1));
+  assert.deepEqual(findFileReference.mock.calls, [['p1', 'src\\gone.ts']]);
 });
 
 test('an absolute path inside the project resolves to itself, as before', async () => {

@@ -467,6 +467,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         <div className="px-4 pb-2">
           <AskQuestionText
             text={q.question}
+            canOpenFiles
             className={`font-medium leading-snug text-gray-900 dark:text-gray-100 ${isFullscreen ? 'text-[19px]' : fontClasses.question}`}
           />
           {multi && (
@@ -641,7 +642,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     </div>
   );
 
-  if (!isFullscreen) return panel;
+  // Hidden behind another group, it must not cover that one from fullscreen (fork).
+  if (!isFullscreen || !isShown) return panel;
 
   return (
     <FullscreenSurface

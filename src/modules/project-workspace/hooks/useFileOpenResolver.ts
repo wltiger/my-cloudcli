@@ -1,13 +1,12 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
-import { findFileReference, toProjectRelative } from '@/shared/fileReference';
+import { findFileReference } from '@/shared/api';
+import { toProjectRelative } from '@/shared/fileReference';
 import type { Project } from '@/shared/types';
 
 // `diffInfo` is intentionally `any` so this resolver can wrap editor handlers
 // that expect a concrete diff payload type as well as generic callers.
 type OnFileOpen = (filePath: string, diffInfo?: any, line?: number | null) => void;
-
-const normalize = (value: string): string => value.replace(/\\/g, '/');
 
 /**
  * Wraps an `onFileOpen` handler so a file reference is looked up by the server
@@ -25,13 +24,17 @@ export function useFileOpenResolver(
   // Counts the references asked for: a slow answer must not replace what was
   // opened after it.
   const requestRef = useRef(0);
+  // Nor may one from the project that was open before.
+  useEffect(() => {
+    requestRef.current += 1;
+  }, [projectId]);
 
   return useCallback(
     (filePath: string, diffInfo?: any, line?: number | null) => {
       // Normalized once and used for every outcome: a reference picked up from
       // link text can carry surrounding whitespace, which the API would take as
       // part of the filename and answer with a 404.
-      const ref = normalize(filePath).trim();
+      const ref = filePath.trim();
       const request = ++requestRef.current;
       void findFileReference(projectId, ref).then(({ path, type }) => {
         if (request !== requestRef.current) {

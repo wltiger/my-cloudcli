@@ -181,8 +181,8 @@ test('the reveal routes hand over the connection and the path', async () => {
       calls.push([connection.remoteAddress, connection.headers.host]);
       return { available: true };
     },
-    revealInFileManager: async ({ projectId, targetPath }) => {
-      calls.push([projectId, targetPath]);
+    revealInFileManager: async ({ projectId, targetPath, connection }) => {
+      calls.push([projectId, targetPath, connection.remoteAddress, connection.headers['x-forwarded-for']]);
       return { success: true, opened: true };
     },
   }, { error: () => undefined }));
@@ -194,11 +194,13 @@ test('the reveal routes hand over the connection and the path', async () => {
     const base = `http://${host}/api/file-tree`;
     assert.deepEqual(await (await fetch(`${base}/file-manager`)).json(), { available: true });
     const post = (body: unknown) => fetch(`${base}/projects/project-1/reveal`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '8.8.8.8' },
+      body: JSON.stringify(body),
     });
     assert.deepEqual(await (await post({ path: 'D:/a.md' })).json(), { success: true, opened: true });
     assert.equal((await post({})).status, 400);
-    assert.deepEqual(calls, [['127.0.0.1', host], ['project-1', 'D:/a.md']]);
+    assert.deepEqual(calls, [['127.0.0.1', host], ['project-1', 'D:/a.md', '127.0.0.1', '8.8.8.8']]);
   } finally {
     server.close();
   }

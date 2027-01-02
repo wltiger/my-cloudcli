@@ -155,18 +155,17 @@ test('one group is shown, the next one after it is answered', () => {
 
 test('the line below goes through all of them in turn', () => {
   renderComposer([question('a'), mcpForm('b'), question('c')]);
-  const seen: unknown[] = [];
-  for (let click = 0; click < 4; click += 1) {
-    seen.push(shownQuestions()[0]);
+  for (const expected of ['b', 'c', 'a', 'b']) {
     fireEvent.click(nextButton()!);
+    assert.deepEqual(shownQuestions(), [expected]);
+    assert.equal(focusedQuestion(), expected, 'the keyboard follows, into a form as well');
   }
-  assert.deepEqual(seen, ['a', 'b', 'c', 'a']);
   assert.match(nextButton()?.textContent ?? '', /2/);
-  assert.equal(focusedQuestion(), 'b', 'a form takes the keyboard too');
 });
 
 test('what was entered is still there after looking at another group', () => {
-  renderComposer([question('a'), secretQuestion('b'), mcpForm('c')]);
+  const handlePermissionDecision = vi.fn();
+  renderComposer([question('a'), secretQuestion('b'), mcpForm('c')], { handlePermissionDecision });
   fireEvent.click(screen.getByText('No a'));
   fireEvent.click(nextButton()!);
   const password = screen.getByLabelText(/type your answer|输入/i) as HTMLInputElement;
@@ -176,7 +175,8 @@ test('what was entered is still there after looking at another group', () => {
   fireEvent.click(nextButton()!);
 
   assert.deepEqual(shownQuestions(), ['a']);
-  assert.ok(screen.getByText('No a').closest('button')?.querySelector('svg'), 'the pick is kept');
+  fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+  assert.deepEqual(handlePermissionDecision.mock.calls[0][1].updatedInput.answers, { 'Question a?': 'No a' });
   fireEvent.click(nextButton()!);
   assert.equal((screen.getByLabelText(/type your answer|输入/i) as HTMLInputElement).value, 'sk-1');
   fireEvent.click(nextButton()!);
@@ -252,6 +252,16 @@ test.each([
   }
 });
 
+test('a group left in fullscreen does not cover the one that comes after it', () => {
+  renderComposer([question('a'), question('b')]);
+  fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+  assert.ok(screen.getByRole('dialog'));
+  // Behind the surface, but the keyboard reaches it.
+  fireEvent.click(nextButton()!);
+  assert.ok(!screen.queryByRole('dialog'));
+  assert.deepEqual(shownQuestions(), ['b']);
+});
+
 test('without a connection an answer cannot be sent, and nothing entered is lost', () => {
   const handlePermissionDecision = vi.fn();
   const offline = { handlePermissionDecision, isOffline: true };
@@ -289,6 +299,9 @@ test('the link of an MCP request cannot be opened while the answer has nowhere t
   };
   const { update } = renderComposer([link], { handlePermissionDecision, isOffline: true });
   assert.ok(!screen.queryByRole('link', { name: /Open link/ }));
+  assert.equal(isDisabled(/Open link/), true);
+  fireEvent.click(screen.getByRole('button', { name: /Open link/ }));
+  assert.equal(handlePermissionDecision.mock.calls.length, 0);
   update([link], { handlePermissionDecision, isOffline: false });
   fireEvent.click(screen.getByRole('link', { name: /Open link/ }));
   assert.equal(handlePermissionDecision.mock.calls.length, 1);
