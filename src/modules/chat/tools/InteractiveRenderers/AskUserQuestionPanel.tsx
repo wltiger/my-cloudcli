@@ -10,6 +10,8 @@ import { useAskQuestionDraft, useSaveAskQuestionDraft } from '@/modules/chat/hoo
 import { clearAskQuestionDraft } from '@/modules/chat/utils/askQuestionDraft';
 import { AskQuestionSecretField } from '@/modules/chat/tools/InteractiveRenderers/AskQuestionSecretField';
 import { AskQuestionText } from '@/modules/chat/tools/InteractiveRenderers/AskQuestionText';
+import { QuestionOfflineNotice } from '@/modules/chat/tools/InteractiveRenderers/QuestionOfflineNotice';
+import { QuestionPanelStateContext } from '@/modules/chat/tools/InteractiveRenderers/questionPanelStateContext';
 import { QuestionPanelUsageContext } from '@/modules/chat/tools/InteractiveRenderers/questionPanelUsageContext';
 
 /** Stable fallback so the memoized handlers below are not invalidated on every
@@ -45,6 +47,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   const { t } = useTranslation();
   // The composer's token usage button, shown in the footer (fork).
   const tokenUsage = useContext(QuestionPanelUsageContext);
+  // Whether another group of questions is on screen, and whether the connection is down (fork).
+  const { isShown, isOffline } = useContext(QuestionPanelStateContext);
   const input = request.input as { questions?: Question[] } | undefined;
   const questions: Question[] = input?.questions ?? NO_QUESTIONS;
   // Only the inline sizes follow the reader's level. Fullscreen keeps its own,
@@ -59,7 +63,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   // Codex questions answer by position and take notes as annotations (fork).
   const isCodex = isCodexAsync || answerContext?.answerFormat === 'codex-sync';
   const sending = isCodexAsync && answerContext?.answerState === 'submitting';
-  const cannotSubmit = sending || (isCodexAsync && answerContext?.answerState === 'uncertain');
+  const cannotSkip = isOffline || sending;
+  const cannotSubmit = isOffline || sending || (isCodexAsync && answerContext?.answerState === 'uncertain');
   const answersAsLabelLists = isCodex || wantsLabelLists(request.context);
 
   // What the user entered before a session switch or reload (fork).
@@ -88,10 +93,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   // fullscreen re-parents the panel, so re-focus then too or the number-key
   // shortcuts go dead.
   useEffect(() => {
-    if (!textOnly && !otherActive.get(currentStep)) {
+    if (isShown && !textOnly && !otherActive.get(currentStep)) {
       containerRef.current?.focus();
     }
-  }, [currentStep, otherActive, isFullscreen, textOnly]);
+  }, [currentStep, otherActive, isFullscreen, isShown, textOnly]);
 
   // Grow the field to its content up to the cap, then let it scroll. Runs
   // whenever the field (re)appears, because a saved answer may already span
@@ -102,12 +107,12 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!textOnly && !otherActive.get(currentStep)) return;
+    if (!isShown || (!textOnly && !otherActive.get(currentStep))) return;
     const field = otherInputRef.current;
     if (!field) return;
     field.focus();
     fitOtherField(field);
-  }, [otherActive, currentStep, fitOtherField, isFullscreen, textOnly]);
+  }, [otherActive, currentStep, fitOtherField, isFullscreen, isShown, textOnly]);
 
   // Notes alongside a picked option (fork). Called after the focus effects
   // above so it can hand focus back to the notes field after them.
@@ -116,6 +121,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     currentStep,
     otherOn: otherActive.get(currentStep) || false,
     isFullscreen,
+    isShown,
     initialNotes: savedDraft.notes,
   });
   const { labelFor: notesLabelFor, buildAnnotations: buildNotesAnnotations, open: openNotes } = notes;
@@ -230,7 +236,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   // Claude carries on without answers; a dismissed OpenCode question is
   // rejected, which ends that turn as OpenCode's own Dismiss does.
   const handleSkip = useCallback(() => {
-    if (sending) return;
+    if (cannotSkip) return;
     setIsFullscreen(false);
     clearAskQuestionDraft(request.requestId);
     if (answersAsLabelLists) {
@@ -238,7 +244,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       return;
     }
     onDecision(request.requestId, { allow: true, updatedInput: { ...input, answers: {} } });
-  }, [onDecision, request.requestId, input, answersAsLabelLists, sending]);
+  }, [onDecision, request.requestId, input, answersAsLabelLists, cannotSkip]);
 
   // Keyboard handler for number keys and navigation
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -317,8 +323,8 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
       <button
         type="button"
         onClick={handleSkip}
-        disabled={sending}
-        className={`text-gray-400 transition-colors hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300 ${
+        disabled={cannotSkip}
+        className={`text-gray-400 transition-colors hover:text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-500 dark:hover:text-gray-300 ${
           isFullscreen ? 'text-[13px]' : 'text-[11px]'
         }`}
       >
@@ -629,6 +635,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         </div>
         </div>
 
+        {!isFullscreen && <QuestionOfflineNotice />}
         {!isFullscreen && footer}
       </div>
     </div>
@@ -645,7 +652,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
         defaultValue: '{{agent}} needs your input',
       })}
       closeLabel="Exit fullscreen"
-      footer={footer}
+      footer={<><QuestionOfflineNotice />{footer}</>}
     >
       {panel}
     </FullscreenSurface>

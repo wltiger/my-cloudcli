@@ -34,6 +34,7 @@ import ComposerAttachment from '@/modules/chat/composer/ComposerAttachment';
 import AttachmentRejectionNotice from '@/modules/chat/composer/AttachmentRejectionNotice';
 import VoiceInputButton from '@/modules/chat/composer/VoiceInputButton';
 import PermissionRequestsBanner from '@/modules/chat/composer/PermissionRequestsBanner';
+import { isAsyncQuestion, useQuestionQueue } from '@/modules/chat/hooks/useQuestionQueue';
 import TokenUsageSummary from '@/modules/chat/composer/TokenUsageSummary';
 import QueuedMessageCard from '@/modules/chat/composer/QueuedMessageCard';
 import SteeredMessageCard from '@/modules/chat/composer/SteeredMessageCard';
@@ -159,6 +160,8 @@ type ChatComposerProps = {
   placeholder: string;
   isTextareaExpanded: boolean;
   sendByCtrlEnter?: boolean;
+  /** Whether the chat connection is down: a question's answer would be lost now (fork). */
+  isOffline?: boolean;
 };
 
 /**
@@ -246,6 +249,7 @@ export default function ChatComposer({
   placeholder,
   isTextareaExpanded,
   sendByCtrlEnter,
+  isOffline = false,
 }: ChatComposerProps) {
   const { t } = useTranslation('chat');
   // Has to match the message list above, or the composer stops lining up with it.
@@ -304,16 +308,14 @@ export default function ChatComposer({
   const isRecording = voiceState === 'recording';
   const isTranscribing = voiceState === 'transcribing';
 
-  // Detect if an interactive panel that takes the person's answer is active:
-  // a question from the agent, or an MCP server's request for input.
-  const hasQuestionPanel = pendingPermissionRequests.some(
-    (r) => (r.toolName === 'AskUserQuestion' && (r.context as { answerFormat?: string } | undefined)?.answerFormat !== 'codex-async')
-      || r.toolName === MCP_ELICITATION_TOOL_NAME
-  );
+  // The one question panel on screen (fork): a question from the agent, or an
+  // MCP server's request for input. It takes the input box's place, except a
+  // question the agent does not wait for.
+  const questionQueue = useQuestionQueue(pendingPermissionRequests);
+  const currentQuestion = questionQueue.current;
+  const hasQuestionPanel = currentQuestion !== null && !isAsyncQuestion(currentQuestion);
   // An agent's question shows the token usage in its own footer (fork).
-  const usageInQuestionPanel = pendingPermissionRequests.some(
-    (r) => r.toolName === 'AskUserQuestion' && (r.context as { answerFormat?: string } | undefined)?.answerFormat !== 'codex-async'
-  );
+  const usageInQuestionPanel = hasQuestionPanel && currentQuestion.toolName !== MCP_ELICITATION_TOOL_NAME;
 
   // Hide the thinking/status bar while any permission request is pending
   const hasPendingPermissions = pendingPermissionRequests.length > 0;
@@ -370,6 +372,8 @@ export default function ChatComposer({
             handlePermissionDecision={handlePermissionDecision}
             handleGrantToolPermission={handleGrantToolPermission}
             sessionTitle={sessionTitle}
+            questionQueue={questionQueue}
+            isOffline={isOffline}
           />
           </QuestionPanelUsageContext.Provider>
         </div>

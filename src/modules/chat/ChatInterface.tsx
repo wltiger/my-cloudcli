@@ -764,6 +764,7 @@ function ChatInterface({
           )}
 
           <ChatComposer
+          isOffline={isConnected === false}
           pendingPermissionRequests={pendingPermissionRequests}
           handlePermissionDecision={handlePermissionDecision}
           handleGrantToolPermission={handleGrantToolPermission}

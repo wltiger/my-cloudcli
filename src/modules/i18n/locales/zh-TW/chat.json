@@ -80,6 +80,8 @@
     "response": "JSON 回應"
   },
   "agentPrompts": {
+    "moreQuestions_other": "還有 {{count}} 組提問，點這裡看下一組",
+    "offline": "正在重新連線，連上後才能送出或略過。",
     "needsInput": "{{agent}} 需要你的輸入",
     "dismiss": "拒絕",
     "alwaysAllow": "一律允許",

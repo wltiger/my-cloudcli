@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Question } from '@/shared/types';
 import { NOTES_LABEL_PREFIX } from '@/modules/chat/utils/askQuestionNotes';
 
-type FocusSnapshot = { step: number; open: boolean; otherOn: boolean; fullscreen: boolean };
+type FocusSnapshot = { step: number; open: boolean; otherOn: boolean; fullscreen: boolean; shown: boolean };
 
 function toMap(notes: Record<number, string> | undefined): Map<number, string> {
   return new Map(Object.entries(notes ?? {}).filter(([, text]) => text.trim()).map(([step, text]) => [Number(step), text]));
@@ -24,6 +24,7 @@ export function useAskQuestionNotes({
   currentStep,
   otherOn,
   isFullscreen,
+  isShown,
   initialNotes,
 }: {
   questions: Question[];
@@ -31,6 +32,8 @@ export function useAskQuestionNotes({
   /** Whether the current question's "Other" field is open. */
   otherOn: boolean;
   isFullscreen: boolean;
+  /** Whether the panel is on screen; another group of questions can be instead. */
+  isShown: boolean;
   /** Notes restored from a saved draft, by question index. */
   initialNotes?: Record<number, string>;
 }) {
@@ -47,8 +50,8 @@ export function useAskQuestionNotes({
   // the panel focusing "Other" by itself must not count as the user's choice.
   const lastTypedRef = useRef<'other' | 'notes' | null>(null);
   // The previous render's inputs, so the focus effect can tell which one
-  // changed — it reacts to the field opening, a step change or a fullscreen
-  // toggle, never to options being picked.
+  // changed — it reacts to the field opening, a step change, a fullscreen toggle
+  // or the panel coming back on screen, never to options being picked.
   const prevRef = useRef<FocusSnapshot | null>(null);
 
   const isOpen = openSteps.has(currentStep);
@@ -65,8 +68,8 @@ export function useAskQuestionNotes({
 
   useEffect(() => {
     const prev = prevRef.current;
-    prevRef.current = { step: currentStep, open: isOpen, otherOn, fullscreen: isFullscreen };
-    if (!prev || !isOpen) return;
+    prevRef.current = { step: currentStep, open: isOpen, otherOn, fullscreen: isFullscreen, shown: isShown };
+    if (!prev || !isOpen || !isShown) return;
 
     const stepChanged = prev.step !== currentStep;
     if (!stepChanged && otherOn && !prev.otherOn) {
@@ -76,11 +79,12 @@ export function useAskQuestionNotes({
     }
     const justOpened = !stepChanged && !prev.open;
     const fullscreenToggled = prev.fullscreen !== isFullscreen;
+    const shownAgain = !prev.shown;
     const notesWin = !otherOn || lastTypedRef.current === 'notes';
-    if (justOpened || ((stepChanged || fullscreenToggled) && notesWin)) {
+    if (justOpened || ((stepChanged || fullscreenToggled || shownAgain) && notesWin)) {
       focusField();
     }
-  }, [currentStep, isOpen, otherOn, isFullscreen, focusField]);
+  }, [currentStep, isOpen, otherOn, isFullscreen, isShown, focusField]);
 
   const open = useCallback(() => {
     lastTypedRef.current = 'notes';

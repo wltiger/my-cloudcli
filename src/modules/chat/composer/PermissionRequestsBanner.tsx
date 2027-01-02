@@ -9,6 +9,9 @@ import { getPermissionPanel, registerPermissionPanel } from '@/modules/chat/tool
 import { AskUserQuestionPanel } from '@/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel';
 import { McpElicitationPanel } from '@/modules/chat/tools/InteractiveRenderers/McpElicitationPanel';
 import { MCP_ELICITATION_TOOL_NAME, SAFARI_IME_RACE_WINDOW_MS } from '@/shared/constants';
+import { isQuestionPanelRequest } from '@/modules/chat/hooks/useQuestionQueue';
+import type { QuestionQueue } from '@/modules/chat/hooks/useQuestionQueue';
+import { QuestionSlot } from '@/modules/chat/composer/QuestionSlot';
 import {
   Confirmation,
   ConfirmationAction,
@@ -31,6 +34,10 @@ type PermissionRequestsBannerProps = {
   handleGrantToolPermission: (suggestion: { entry: string; toolName: string }) => { success: boolean };
   /** Threaded down to panels that can open fullscreen, to title the surface. */
   sessionTitle?: string;
+  /** Which question panel is on screen; without it every one is (fork). */
+  questionQueue?: QuestionQueue;
+  /** Whether the chat connection is down, which answers have to wait for (fork). */
+  isOffline?: boolean;
 };
 
 /** Reads a string list from a request's context, or null when the context does not carry it. */
@@ -47,7 +54,7 @@ const PatternList = ({ patterns }: { patterns: string[] }) => (
   </span>
 );
 
-type ToolPermissionRequestProps = PermissionRequestsBannerProps & {
+type ToolPermissionRequestProps = Omit<PermissionRequestsBannerProps, 'questionQueue' | 'isOffline'> & {
   request: PendingPermissionRequest;
 };
 
@@ -229,10 +236,14 @@ export default function PermissionRequestsBanner({
   handlePermissionDecision,
   handleGrantToolPermission,
   sessionTitle,
+  questionQueue,
+  isOffline = false,
 }: PermissionRequestsBannerProps) {
-  // Filter out plan tool requests — they are handled inline by PlanDisplay
+  // Filter out plan tool requests — they are handled inline by PlanDisplay —
+  // and questions that ask nothing, which no panel can show (fork).
   const filteredRequests = pendingPermissionRequests.filter(
     (r) => r.toolName !== 'ExitPlanMode' && r.toolName !== 'exit_plan_mode'
+      && (!getPermissionPanel(r.toolName) || isQuestionPanelRequest(r))
   );
 
   if (!filteredRequests.length) {
@@ -245,13 +256,20 @@ export default function PermissionRequestsBanner({
         const CustomPanel = getPermissionPanel(request.toolName);
         if (CustomPanel) {
           return (
-            <CustomPanel
+            <QuestionSlot
               key={request.requestId}
-              request={request}
-              agentLabel={providerLabel}
-              onDecision={handlePermissionDecision}
-              sessionTitle={sessionTitle}
-            />
+              isShown={!questionQueue || questionQueue.current?.requestId === request.requestId}
+              isOffline={isOffline}
+              waitingCount={questionQueue?.waitingCount ?? 0}
+              onShowNext={questionQueue?.showNext ?? (() => undefined)}
+            >
+              <CustomPanel
+                request={request}
+                agentLabel={providerLabel}
+                onDecision={handlePermissionDecision}
+                sessionTitle={sessionTitle}
+              />
+            </QuestionSlot>
           );
         }
 

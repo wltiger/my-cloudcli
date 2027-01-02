@@ -117,6 +117,8 @@
     "grantFailed": "无法授予该权限。"
   },
   "agentPrompts": {
+    "moreQuestions_other": "还有 {{count}} 组提问，点这里看下一组",
+    "offline": "正在重连，连上后才能提交或跳过。",
     "needsInput": "{{agent}} 需要你的输入",
     "dismiss": "拒绝",
     "sendingAnswers": "正在发送答案…",

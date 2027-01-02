@@ -124,6 +124,9 @@
     "grantFailed": "The permission could not be granted."
   },
   "agentPrompts": {
+    "moreQuestions_one": "{{count}} more question group is waiting · show it",
+    "moreQuestions_other": "{{count}} more question groups are waiting · show the next",
+    "offline": "Reconnecting… You can answer once the connection is back.",
     "needsInput": "{{agent}} needs your input",
     "dismiss": "Dismiss",
     "alwaysAllow": "Always allow",

@@ -1,8 +1,10 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 // The rules file alone: it has no dependencies, unlike the ajv plugin around it.
 import { fullFormats } from 'ajv-formats/dist/formats';
 
+import { QuestionOfflineNotice } from '@/modules/chat/tools/InteractiveRenderers/QuestionOfflineNotice';
+import { QuestionPanelStateContext } from '@/modules/chat/tools/InteractiveRenderers/questionPanelStateContext';
 import type { PermissionPanelProps } from '@/shared/types';
 
 /** One value a form field can hold once parsed, as MCP elicitation allows them. */
@@ -248,6 +250,8 @@ const inputClassName = 'w-full rounded-lg border-0 bg-gray-50 px-3 py-1.5 text-[
  */
 export const McpElicitationPanel: React.FC<PermissionPanelProps> = ({ request, onDecision }) => {
   const { t } = useTranslation();
+  // While the connection is down an answer would be lost, so it has to wait (fork).
+  const { isOffline } = useContext(QuestionPanelStateContext);
   const input = (request.input ?? {}) as ElicitationInput;
   const isUrlMode = input.mode === 'url';
   const fields = useMemo(() => readFields(input.requestedSchema), [input.requestedSchema]);
@@ -348,6 +352,7 @@ export const McpElicitationPanel: React.FC<PermissionPanelProps> = ({ request, o
 
   const handleSubmit = useCallback((event?: React.FormEvent) => {
     event?.preventDefault();
+    if (isOffline) return;
     setAttempted(true);
     if (fields.some((field) => errorFor(field) !== null)) {
       // After the render that draws the errors. The buttons stay pinned while the
@@ -359,7 +364,7 @@ export const McpElicitationPanel: React.FC<PermissionPanelProps> = ({ request, o
       return;
     }
     onDecision(request.requestId, { allow: true, updatedInput: { content: buildContent() } });
-  }, [fields, errorFor, onDecision, request.requestId, buildContent]);
+  }, [fields, errorFor, isOffline, onDecision, request.requestId, buildContent]);
 
   const handleDecline = useCallback(() => {
     onDecision(request.requestId, { allow: false });
@@ -505,16 +510,22 @@ export const McpElicitationPanel: React.FC<PermissionPanelProps> = ({ request, o
             )}
           </div>
 
+          <QuestionOfflineNotice />
           <div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-gray-100 bg-gray-50/50 px-4 py-2 dark:border-gray-700/50 dark:bg-gray-800/50">
             <button
               type="button"
               onClick={handleDecline}
-              className="rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-gray-600 transition-all duration-150 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700/60"
+              disabled={isOffline}
+              className="rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-gray-600 transition-all duration-150 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-700/60"
             >
               {t('chat:mcpElicitation.decline', { defaultValue: 'Decline' })}
             </button>
             {isUrlMode ? (
-              canOpenUrl && (
+              canOpenUrl && (isOffline ? (
+                <button type="button" disabled className="cursor-not-allowed rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-medium text-white opacity-50">
+                  {t('chat:mcpElicitation.openLink', { defaultValue: 'Open link' })}
+                </button>
+              ) : (
                 <a
                   href={input.url}
                   target="_blank"
@@ -524,11 +535,12 @@ export const McpElicitationPanel: React.FC<PermissionPanelProps> = ({ request, o
                 >
                   {t('chat:mcpElicitation.openLink', { defaultValue: 'Open link' })}
                 </a>
-              )
+              ))
             ) : (
               <button
                 type="submit"
-                className="rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-medium text-white transition-all duration-150 hover:bg-blue-700"
+                disabled={isOffline}
+                className="rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-medium text-white transition-all duration-150 hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {t('chat:mcpElicitation.submit', { defaultValue: 'Submit' })}
               </button>
