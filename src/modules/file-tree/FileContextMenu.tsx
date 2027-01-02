@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Copy, CornerUpLeft, Download, FileText, FolderPlus, Pencil, RefreshCw, Trash2, Upload, type LucideIcon } from 'lucide-react';
+import { Copy, CornerUpLeft, Download, FileText, FolderOpen, FolderPlus, Pencil, RefreshCw, Trash2, Upload, type LucideIcon } from 'lucide-react';
 
+import { RevealInFileManagerContext } from '@/modules/file-tree/context/RevealInFileManagerContext';
 import { cn } from '@/shared/utils';
 
 type FileContextItem = {
@@ -83,6 +84,7 @@ export default function FileContextMenu({
   className?: string;
 }) {
   const { t } = useTranslation();
+  const revealInFileManager = useContext(RevealInFileManagerContext);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0 });
   const menuRef = useRef<HTMLDivElement>(null);
@@ -175,6 +177,13 @@ export default function FileContextMenu({
   }, [closeContextMenu]);
 
   const menuActions = useMemo<ContextMenuAction[]>(() => {
+    const revealActions: ContextMenuAction[] = item && revealInFileManager ? [{
+      key: 'reveal',
+      icon: FolderOpen,
+      label: t('fileTree.context.reveal', 'Show in file manager'),
+      onSelect: () => revealInFileManager(item.path),
+    }] : [];
+
     if (item?.type === 'file') {
       return [
         {
@@ -203,6 +212,7 @@ export default function FileContextMenu({
           label: t('fileTree.context.copyRelativePath', 'Copy Relative Path'),
           onSelect: () => onCopyRelativePath?.(item),
         },
+        ...revealActions,
         {
           key: 'download',
           icon: Download,
@@ -259,6 +269,7 @@ export default function FileContextMenu({
           label: t('fileTree.context.copyRelativePath', 'Copy Relative Path'),
           onSelect: () => onCopyRelativePath?.(item),
         },
+        ...revealActions,
         {
           key: 'download',
           icon: Download,
@@ -295,7 +306,7 @@ export default function FileContextMenu({
         showDividerBefore: true,
       },
     ];
-  }, [item, onCopyPath, onCopyRelativePath, onDelete, onDownload, onNewFile, onNewFolder, onRefresh, onRename, onUpload, t]);
+  }, [item, onCopyPath, onCopyRelativePath, onDelete, onDownload, onNewFile, onNewFolder, onRefresh, onRename, onUpload, revealInFileManager, t]);
 
   useEffect(() => {
     if (!isMenuOpen) {

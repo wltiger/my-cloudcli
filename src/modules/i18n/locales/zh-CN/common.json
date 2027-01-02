@@ -141,6 +141,7 @@
       "delete": "删除",
       "copyPath": "复制路径",
       "copyRelativePath": "复制相对路径",
+      "reveal": "在资源管理器中显示",
       "download": "下载",
       "newFile": "新建文件",
       "newFolder": "新建文件夹",

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
 import {
+  copyableRelativePath,
   keepFileUrl,
   parseFileHref,
   parseFileSrc,
@@ -125,4 +126,11 @@ test('a path is made relative to its project whatever the slashes and letter cas
   assert.equal(toProjectRelative('/home/me/apple/a.ts', '/home/me/app'), null);
   assert.equal(toProjectRelative('D:\\a.ts', 'D:\\'), 'a.ts');
   assert.equal(toProjectRelative('/a.ts', '/'), 'a.ts');
+});
+
+test('a relative path is copied with the slashes of the path it comes from', () => {
+  assert.equal(copyableRelativePath('D:\\Code\\App\\src\\a.ts', 'd:\\code\\app'), 'src\\a.ts');
+  assert.equal(copyableRelativePath('/home/me/app/src/a.ts', '/home/me/app'), 'src/a.ts');
+  assert.equal(copyableRelativePath('D:\\Code\\App', 'd:\\code\\app'), '.');
+  assert.equal(copyableRelativePath('D:\\other\\a.ts', 'd:\\code\\app'), null);
 });

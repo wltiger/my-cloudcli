@@ -1,5 +1,7 @@
 import { defaultUrlTransform } from 'react-markdown';
 
+import { api } from '@/shared/api';
+
 /**
  * Reading a file reference out of what an agent wrote. This only takes the text
  * apart into a path and a line; which file that is, the server decides
@@ -9,6 +11,11 @@ import { defaultUrlTransform } from 'react-markdown';
 
 /** A file or folder as it was named, with the line it asks for. */
 export type FileReference = { path: string; line: number | null };
+
+/** What the server found for a path, written the way its system writes it. */
+export type FoundReference = { path: string; type: 'file' | 'directory' } | { path: null; type: null };
+
+const NOT_FOUND: FoundReference = { path: null, type: null };
 
 // `:12`, `:12:3`, `:12-20`, `#L36` and `#L36-L44` at the end; the first number counts.
 const LINE_SUFFIX = /(?::(\d+)(?:[:-]\d+)?|#L(\d+)(?:-L?\d+)?)$/i;
@@ -143,4 +150,31 @@ export function toProjectRelative(absolutePath: string, projectRoot: string): st
     return '';
   }
   return path.toLowerCase().startsWith(`${root.toLowerCase()}/`) ? path.slice(root.length + 1) : null;
+}
+
+/** The same for the clipboard: with the slashes `absolutePath` has, and `.` for the root itself. */
+export function copyableRelativePath(absolutePath: string, projectRoot: string): string | null {
+  const path = toProjectRelative(absolutePath, projectRoot);
+  if (path === null) {
+    return null;
+  }
+  return (absolutePath.includes('\\') ? path.replace(/\//g, '\\') : path) || '.';
+}
+
+/**
+ * Asks the server which file or folder a path in a message means. It is a bare
+ * name (`foo.ts`), a partial path (`utils/foo.ts`) or a full one, on a machine
+ * whose system may not be this browser's. Anything that goes wrong counts as
+ * not found: opening the path then shows the reason.
+ */
+export async function findFileReference(projectId: string | undefined, path: string): Promise<FoundReference> {
+  if (!projectId || !path) {
+    return NOT_FOUND;
+  }
+  try {
+    const response = await api.resolveFileReference(projectId, path);
+    return response.ok ? await response.json() as FoundReference : NOT_FOUND;
+  } catch {
+    return NOT_FOUND;
+  }
 }

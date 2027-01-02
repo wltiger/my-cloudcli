@@ -356,6 +356,16 @@
     "forkFromHere": "从此处派生",
     "answeredBy": "由 {{model}} 回答"
   },
+  "pathMenu": {
+    "label": "路径操作",
+    "looking": "正在找…",
+    "notFound": "没找到这个文件",
+    "open": "打开",
+    "copyAbsolute": "复制绝对路径",
+    "copyRelative": "复制相对路径",
+    "reveal": "在资源管理器中显示",
+    "copyFailed": "没能复制"
+  },
   "quote": {
     "reply": "在回复中引用",
     "replyInNewSession": "在新会话中引用",

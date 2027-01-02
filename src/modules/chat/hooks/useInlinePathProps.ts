@@ -1,45 +1,10 @@
 import { useContext } from 'react';
-import type { HTMLAttributes, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { HTMLAttributes, KeyboardEvent, MouseEvent } from 'react';
 
 import { InlinePathContext } from '@/modules/chat/context/InlinePathContext';
-import { usePaletteOps } from '@/modules/command-palette';
+import { useOpenFileReference } from '@/modules/chat/hooks/useOpenFileReference';
+import { usePathMenuTrigger } from '@/modules/chat/hooks/usePathMenuTrigger';
 import { parseInlinePath } from '@/shared/fileReference';
-import type { FileReference } from '@/shared/fileReference';
-
-/** Opens what a message names: a trailing slash makes it a folder, unless the server finds otherwise. */
-function useOpenFileReference() {
-  const { openFileInEditor, openDirectory } = usePaletteOps();
-  return ({ path, line }: FileReference) => {
-    if (/[\\/]$/.test(path)) {
-      openDirectory(path);
-      return;
-    }
-    openFileInEditor(path, line);
-  };
-}
-
-type FileReferenceLinkProps = {
-  href: string;
-  reference: FileReference;
-  children?: ReactNode;
-};
-
-/** A link to a file or folder on this machine. Used by the chat's Markdown renderer. */
-export function FileReferenceLink({ href, reference, children }: FileReferenceLinkProps) {
-  const openFileReference = useOpenFileReference();
-  return (
-    <a
-      href={href}
-      className="cursor-pointer text-blue-600 hover:underline dark:text-blue-400"
-      onClick={(event) => {
-        event.preventDefault();
-        openFileReference(reference);
-      }}
-    >
-      {children}
-    </a>
-  );
-}
 
 /**
  * What makes inline code that names a file open it; nothing for any other code.
@@ -51,6 +16,7 @@ export function useInlinePathProps(text: string | null): HTMLAttributes<HTMLElem
   const isControl = useContext(InlinePathContext);
   const openFileReference = useOpenFileReference();
   const reference = isControl && text !== null ? parseInlinePath(text) : null;
+  const menuTrigger = usePathMenuTrigger(reference);
   if (!reference) {
     return {};
   }
@@ -71,5 +37,6 @@ export function useInlinePathProps(text: string | null): HTMLAttributes<HTMLElem
         openFileReference(reference);
       }
     },
+    ...menuTrigger,
   };
 }

@@ -443,6 +443,16 @@
     "forkFromHere": "Fork from here",
     "answeredBy": "Answered by {{model}}"
   },
+  "pathMenu": {
+    "label": "Actions for this path",
+    "looking": "Looking for it…",
+    "notFound": "Not found",
+    "open": "Open",
+    "copyAbsolute": "Copy absolute path",
+    "copyRelative": "Copy relative path",
+    "reveal": "Show in file manager",
+    "copyFailed": "Could not copy"
+  },
   "quote": {
     "reply": "Quote in reply",
     "replyInNewSession": "Quote in new session",

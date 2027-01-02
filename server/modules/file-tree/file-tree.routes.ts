@@ -17,7 +17,7 @@ type UploadedRequest = Request & {
   files?: Express.Multer.File[];
 };
 
-function readBody(request: Request): Record<string, unknown> {
+export function readBody(request: Request): Record<string, unknown> {
   return typeof request.body === 'object' && request.body !== null
     ? request.body as Record<string, unknown>
     : {};

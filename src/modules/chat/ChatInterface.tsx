@@ -36,6 +36,7 @@ import {
   useSessionProtectionActions,
 } from '@/shared/context/SessionProtectionContext';
 import ChatMessagesPane from '@/modules/chat/transcript/ChatMessagesPane';
+import { PathMenuProvider } from '@/modules/chat/transcript/PathMenu';
 import ChatComposer from '@/modules/chat/composer/ChatComposer';
 import { isActivityIndicatorVisible } from '@/modules/chat/composer/indicatorVisibility';
 import type { ScheduleBusyMode } from '@/modules/chat/composer/ScheduleBusyModeToggle';
@@ -676,6 +677,8 @@ function ChatInterface({
     <PermissionContext.Provider value={permissionContextValue}>
       <div className="flex h-full min-h-0 flex-col">
         <MarkdownWorkspaceContext.Provider value={markdownWorkspaceValue}>
+          {/* Left at the same indent as its content, to keep the diff to upstream small. */}
+          <PathMenuProvider project={selectedProject}>
           <TranscriptSessionContext.Provider value={transcriptSessionValue}>
             <ChatMessagesPane
               scrollContainerRef={scrollContainerRef}
@@ -742,6 +745,7 @@ function ChatInterface({
               onOpenQuoteSource={handleOpenQuoteSource}
             />
           </TranscriptSessionContext.Provider>
+          </PathMenuProvider>
         </MarkdownWorkspaceContext.Provider>
 
         <div className="relative flex-shrink-0">

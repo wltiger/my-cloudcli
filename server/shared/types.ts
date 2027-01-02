@@ -1996,6 +1996,46 @@ export type FileTreeBrowseServices = {
   >;
 };
 
+/**
+ * What a request says about where its browser is. Filled by the File Tree
+ * browse routes from the socket and the headers; `isLocalConnection` in the
+ * File Tree reveal service judges it.
+ */
+export type FileTreeConnection = {
+  remoteAddress: string | undefined;
+  headers: Record<string, string | string[] | undefined>;
+};
+
+/**
+ * This machine, as the File Tree reveal service compares a connection with it.
+ * `hasDesktop` is false on a Linux server without a graphical session, where a
+ * file manager has nowhere to open.
+ */
+export type FileTreeMachine = {
+  addresses: string[];
+  hostname: string;
+  hasDesktop: boolean;
+};
+
+/** A program start, with `args` already quoted as the program expects them. */
+export type FileTreeFileManagerCommand = { command: string; args: string[] };
+
+/**
+ * Shows a file or folder in the file manager of the machine CloudCLI runs on
+ * (fork). Only for a browser on that machine: anyone else would open windows on
+ * a screen they do not see. Consumed by the File Tree browse routes.
+ */
+export type FileTreeRevealServices = {
+  readFileManagerStatus(connection: FileTreeConnection): { available: boolean };
+  /** `opened` is false when the same path was opened a moment ago. */
+  revealInFileManager(input: {
+    projectId: string;
+    /** Absolute or project-relative, in the project or outside it. */
+    targetPath: string;
+    connection: FileTreeConnection;
+  }): Promise<{ success: true; opened: boolean }>;
+};
+
 // ---------------------------
 //----------------- VOICE MODULE CONTRACTS ------------
 /**

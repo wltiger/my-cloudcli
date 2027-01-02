@@ -336,9 +336,13 @@ export const api = {
     search: { query: string; match: 'name' | 'path'; limit: number; refresh?: boolean },
     options: ApiRequestOptions = {},
   ) => get(`/api/file-tree/projects/${projectId}/search${query(search)}`, options),
-  // The project file a chat message means by a full, partial or bare file name.
+  // The file or folder a chat message means by a full, partial or bare name.
   resolveFileReference: (projectId: string, reference: string) =>
     get(`/api/file-tree/projects/${projectId}/resolve${query({ reference })}`),
+  // Whether this browser runs on the machine CloudCLI runs on, and shows a file there.
+  fileManagerStatus: () => get('/api/file-tree/file-manager'),
+  revealInFileManager: (projectId: string, path: string) =>
+    post(`/api/file-tree/projects/${projectId}/reveal`, { path }),
 
   // File operations
   createFile: (

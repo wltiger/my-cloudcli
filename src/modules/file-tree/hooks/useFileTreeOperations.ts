@@ -5,7 +5,7 @@ import JSZip from 'jszip';
 import { api, readApiJson } from '@/shared/api';
 import { copyTextToClipboard, downloadBlob } from '@/shared/utils';
 import type { FileTreeNode,Project } from '@/shared/types';
-import { toProjectRelativePath } from '@/modules/file-tree/utils/fileTreeUtils';
+import { copyableRelativePath } from '@/shared/fileReference';
 
 // Invalid filename characters
 const INVALID_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]/;
@@ -262,8 +262,8 @@ export function useFileTreeOperations({
 
   // Copy path relative to the project root
   const handleCopyRelativePath = useCallback((item: FileTreeNode) => {
-    const projectRoot = selectedProject?.fullPath || selectedProject?.path;
-    void copyPathToClipboard(toProjectRelativePath(item.path, projectRoot));
+    const projectRoot = selectedProject?.fullPath || selectedProject?.path || '';
+    void copyPathToClipboard(copyableRelativePath(item.path, projectRoot) ?? item.path);
   }, [copyPathToClipboard, selectedProject]);
 
   // Download a single file

@@ -1,7 +1,6 @@
 import { useCallback, useRef } from 'react';
 
-import { api } from '@/shared/api';
-import { toProjectRelative } from '@/shared/fileReference';
+import { findFileReference, toProjectRelative } from '@/shared/fileReference';
 import type { Project } from '@/shared/types';
 
 // `diffInfo` is intentionally `any` so this resolver can wrap editor handlers
@@ -9,25 +8,6 @@ import type { Project } from '@/shared/types';
 type OnFileOpen = (filePath: string, diffInfo?: any, line?: number | null) => void;
 
 const normalize = (value: string): string => value.replace(/\\/g, '/');
-
-type ResolvedReference = { path: string; type: 'file' | 'directory' } | { path: null; type: null };
-
-const NOT_FOUND: ResolvedReference = { path: null, type: null };
-
-// References inside chat messages are bare basenames (`foo.ts`), partial paths
-// (`utils/foo.ts`) or full ones; only the server knows which file or folder
-// each of them means, on a machine whose system may not be this browser's.
-const findReference = async (projectId: string | undefined, ref: string): Promise<ResolvedReference> => {
-  if (!projectId || !ref) {
-    return NOT_FOUND;
-  }
-  try {
-    const response = await api.resolveFileReference(projectId, ref);
-    return response.ok ? await response.json() as ResolvedReference : NOT_FOUND;
-  } catch {
-    return NOT_FOUND;
-  }
-};
 
 /**
  * Wraps an `onFileOpen` handler so a file reference is looked up by the server
@@ -53,7 +33,7 @@ export function useFileOpenResolver(
       // part of the filename and answer with a 404.
       const ref = normalize(filePath).trim();
       const request = ++requestRef.current;
-      void findReference(projectId, ref).then(({ path, type }) => {
+      void findFileReference(projectId, ref).then(({ path, type }) => {
         if (request !== requestRef.current) {
           return;
         }

@@ -472,6 +472,9 @@ test('browse routes parse the query and map service errors', async () => {
       calls.push(input);
       return { path: null, type: null };
     },
+  }, {
+    readFileManagerStatus: () => ({ available: false }),
+    revealInFileManager: async () => ({ success: true, opened: false }),
   }, { error: () => undefined }));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');

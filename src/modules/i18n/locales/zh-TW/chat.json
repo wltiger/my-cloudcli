@@ -288,6 +288,16 @@
     "forkFromHere": "從此處分支",
     "answeredBy": "由 {{model}} 回答"
   },
+  "pathMenu": {
+    "label": "路徑動作",
+    "looking": "正在尋找…",
+    "notFound": "找不到這個檔案",
+    "open": "開啟",
+    "copyAbsolute": "複製絕對路徑",
+    "copyRelative": "複製相對路徑",
+    "reveal": "在檔案總管中顯示",
+    "copyFailed": "無法複製"
+  },
   "quote": {
     "reply": "在回覆中引用",
     "replyInNewSession": "在新工作階段中引用",

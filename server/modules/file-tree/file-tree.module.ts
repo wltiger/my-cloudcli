@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs, { promises as fsPromises } from 'node:fs';
 import os from 'node:os';
@@ -8,9 +9,11 @@ import multer from 'multer';
 import { projectsDb } from '@/modules/database/index.js';
 import { createFileTreeBrowseRouter } from '@/modules/file-tree/file-tree-browse.routes.js';
 import { createFileTreeBrowseService } from '@/modules/file-tree/file-tree-browse.service.js';
+import { createFileTreeRevealService } from '@/modules/file-tree/file-tree-reveal.service.js';
 import { createFileTreeRouter } from '@/modules/file-tree/file-tree.routes.js';
 import { createFileTreeService } from '@/modules/file-tree/file-tree.service.js';
 import type {
+  FileTreeFileManagerCommand,
   FileTreeFileSystem,
   FileTreeLogger,
   FileTreeProjectGateway,
@@ -130,6 +133,18 @@ export const fileTreeRoutes = createFileTreeRouter(
   fileTreeLogger,
 );
 
+/** Starts the system's file manager on its own: it outlives the server, and its exit code says nothing. */
+function launchFileManager({ command, args }: FileTreeFileManagerCommand): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 // Fork-owned on-demand reads, on the same router so the server mounts one API.
 fileTreeRoutes.use(createFileTreeBrowseRouter(
   createFileTreeBrowseService({
@@ -137,6 +152,19 @@ fileTreeRoutes.use(createFileTreeBrowseRouter(
     projects: fileTreeProjects,
     homeDirectory: os.homedir(),
     logger: fileTreeLogger,
+  }),
+  createFileTreeRevealService({
+    fileSystem: fileTreeFileSystem,
+    projects: fileTreeProjects,
+    readMachine: () => ({
+      addresses: Object.values(os.networkInterfaces()).flatMap((addresses) => addresses ?? [])
+        .map(({ address }) => address),
+      hostname: os.hostname(),
+      hasDesktop: process.platform !== 'linux' || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY),
+    }),
+    platform: process.platform,
+    now: Date.now,
+    launch: launchFileManager,
   }),
   fileTreeLogger,
 ));

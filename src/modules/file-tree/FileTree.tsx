@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useRef } from 'react';
+import { useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Check, X, Loader2, Folder, Upload } from 'lucide-react';
@@ -10,6 +10,7 @@ import { useFileTreeServerSearch } from '@/modules/file-tree/hooks/useFileTreeSe
 import { useFileTreeOperations } from '@/modules/file-tree/hooks/useFileTreeOperations';
 import { useLazyFileTree } from '@/modules/file-tree/hooks/useLazyFileTree';
 import { useShowHiddenFiles } from '@/modules/file-tree/hooks/useShowHiddenFiles';
+import { RevealInFileManagerContext } from '@/modules/file-tree/context/RevealInFileManagerContext';
 import { useFileTreeViewMode } from '@/modules/file-tree/hooks/useFileTreeViewMode';
 import { useFileTreeUpload } from '@/modules/file-tree/hooks/useFileTreeUpload';
 import type { DirectoryRevealRequest, FileTreeImageSelection, FileTreeNode,Project } from '@/shared/types';
@@ -21,6 +22,7 @@ import {
   toProjectRelativePath,
 } from '@/modules/file-tree/utils/fileTreeUtils';
 import { directoryRevealPaths } from '@/modules/file-tree/utils/revealDirectory';
+import { useFileManager } from '@/shared/hooks/useFileManager';
 import { ScrollArea, Input } from '@/shared/ui';
 import FileTreeBody from '@/modules/file-tree/FileTreeBody';
 import FileTreeDetailedColumns from '@/modules/file-tree/FileTreeDetailedColumns';
@@ -66,6 +68,11 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
   }, [toast]);
 
   const showLoadError = useCallback((message: string) => showToast(message, 'error'), [showToast]);
+
+  const reveal = useFileManager(selectedProject?.projectId);
+  const revealInFileManager = useMemo(() => reveal && ((path: string) => {
+    reveal(path).catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
+  }), [reveal, showToast]);
 
   const { viewMode, changeViewMode } = useFileTreeViewMode();
   const { showHidden, toggleShowHidden } = useShowHiddenFiles();
@@ -344,6 +351,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
           </div>
         )}
 
+        <RevealInFileManagerContext.Provider value={revealInFileManager}>
         <FileTreeBody
           files={files}
           isSearch={searchTree !== null}
@@ -374,6 +382,7 @@ export default function FileTree({ selectedProject, onFileOpen, revealDirectory 
           renameInputRef={renameInputRef}
           operationLoading={operationLoading}
         />
+        </RevealInFileManagerContext.Provider>
       </ScrollArea>
 
       {selectedImage && (
