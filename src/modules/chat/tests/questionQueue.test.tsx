@@ -253,13 +253,23 @@ test.each([
 });
 
 test('a group left in fullscreen does not cover the one that comes after it', () => {
-  renderComposer([question('a'), question('b')]);
+  const handlePermissionDecision = vi.fn();
+  renderComposer([question('a'), question('b')], { handlePermissionDecision });
   fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
   assert.ok(screen.getByRole('dialog'));
   // Behind the surface, but the keyboard reaches it.
   fireEvent.click(nextButton()!);
   assert.ok(!screen.queryByRole('dialog'));
   assert.deepEqual(shownQuestions(), ['b']);
+
+  fireEvent.click(nextButton()!);
+  assert.deepEqual(shownQuestions(), ['a']);
+  assert.ok(!screen.queryByRole('dialog'));
+  assert.equal(focusedQuestion(), 'a');
+  // The number keys work again, which they only do with the panel itself in focus.
+  fireEvent.keyDown(document.activeElement!, { key: '2' });
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+  assert.equal(handlePermissionDecision.mock.calls[0][1].updatedInput.answers['Question a?'], 'No a');
 });
 
 test('without a connection an answer cannot be sent, and nothing entered is lost', () => {

@@ -675,10 +675,10 @@ function ChatInterface({
 
   return (
     <PermissionContext.Provider value={permissionContextValue}>
+      {/* Left at the same indent as its content, to keep the diff to upstream small (fork). */}
+      <PathMenuProvider project={selectedProject}>
       <div className="flex h-full min-h-0 flex-col">
         <MarkdownWorkspaceContext.Provider value={markdownWorkspaceValue}>
-          {/* Left at the same indent as its content, to keep the diff to upstream small. */}
-          <PathMenuProvider project={selectedProject}>
           <TranscriptSessionContext.Provider value={transcriptSessionValue}>
             <ChatMessagesPane
               scrollContainerRef={scrollContainerRef}
@@ -745,7 +745,6 @@ function ChatInterface({
               onOpenQuoteSource={handleOpenQuoteSource}
             />
           </TranscriptSessionContext.Provider>
-          </PathMenuProvider>
         </MarkdownWorkspaceContext.Provider>
 
         <div className="relative flex-shrink-0">
@@ -868,6 +867,7 @@ function ChatInterface({
       />
 
       <SessionForkDialog {...forkRenameDialogProps} />
+      </PathMenuProvider>
     </PermissionContext.Provider>
   );
 }

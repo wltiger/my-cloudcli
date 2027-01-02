@@ -3,6 +3,7 @@ import type { HTMLAttributes, MouseEvent, TouchEvent } from 'react';
 
 import { PathMenuContext } from '@/modules/chat/context/PathMenuContext';
 import { isSelectionIn } from '@/modules/chat/utils/selectionIn';
+import { LeaveFullscreenContext } from '@/shared/context/LeaveFullscreenContext';
 import type { FileReference } from '@/shared/types';
 
 const LONG_PRESS_DURATION_MS = 500;
@@ -12,10 +13,11 @@ const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 /**
  * What an element needs to open the menu of the path it shows: on a right
  * click, and on a long press where there is no right button. The same timing as
- * the file tree's menu. Used by the chat's file links and inline paths.
+ * the file tree's menu. Used by the chat's file links and inline paths, in replies and in questions.
  */
 export function usePathMenuTrigger(reference: FileReference | null): HTMLAttributes<HTMLElement> {
   const openMenu = useContext(PathMenuContext);
+  const leaveFullscreen = useContext(LeaveFullscreenContext);
   const longPressTimerRef = useRef<number | null>(null);
   // Where the finger went down, or null when none is down.
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -53,7 +55,7 @@ export function usePathMenuTrigger(reference: FileReference | null): HTMLAttribu
         cancelLongPress();
         if (!didLongPressRef.current) {
           didLongPressRef.current = true;
-          openMenu({ reference, ...touchStartRef.current });
+          openMenu({ reference, leaveFullscreen, ...touchStartRef.current });
         }
         return;
       }
@@ -62,7 +64,7 @@ export function usePathMenuTrigger(reference: FileReference | null): HTMLAttribu
         return;
       }
       event.preventDefault();
-      openMenu({ reference, x: event.clientX, y: event.clientY });
+      openMenu({ reference, leaveFullscreen, x: event.clientX, y: event.clientY });
     },
     onTouchStart: (event: TouchEvent<HTMLElement>) => {
       cancelLongPress();
@@ -76,7 +78,7 @@ export function usePathMenuTrigger(reference: FileReference | null): HTMLAttribu
       longPressTimerRef.current = window.setTimeout(() => {
         longPressTimerRef.current = null;
         didLongPressRef.current = true;
-        openMenu({ reference, ...start });
+        openMenu({ reference, leaveFullscreen, ...start });
       }, LONG_PRESS_DURATION_MS);
     },
     onTouchMove: (event: TouchEvent<HTMLElement>) => {

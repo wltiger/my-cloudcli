@@ -33,8 +33,8 @@ type PathMenuAction = {
 /** One opened menu; a new request mounts a new one, so an answer that comes late has nowhere to go. */
 function PathMenu({ request, project, onClose }: PathMenuProps) {
   const { t } = useTranslation('chat');
-  const { reference, x, y } = request;
-  const openFileReference = useOpenFileReference();
+  const { reference, x, y, leaveFullscreen } = request;
+  const openFileReference = useOpenFileReference(leaveFullscreen);
   const reveal = useFileManager(project?.projectId);
   const menuRef = useRef<HTMLDivElement | null>(null);
   // What the server found for the path; null while it is still looking.
@@ -202,7 +202,7 @@ type PathMenuProviderProps = {
   children: ReactNode;
 };
 
-/** Mounted by chat's ChatInterface around the transcript, so that every path in it shares one menu. */
+/** Mounted by chat's ChatInterface around the transcript and the composer, so that every path in a message or a question shares one menu. */
 export function PathMenuProvider({ project, children }: PathMenuProviderProps) {
   const projectId = project?.projectId;
   // The open menu, or null. `id` tells two openings on the same path apart.

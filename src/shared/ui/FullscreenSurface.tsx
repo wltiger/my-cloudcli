@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
+import { LeaveFullscreenContext } from '@/shared/context/LeaveFullscreenContext';
 import { cn } from '@/shared/utils';
 
 /** Downward drag (from the top of the content) that dismisses the surface. */
@@ -128,7 +129,9 @@ const FullscreenSurface: React.FC<FullscreenSurfaceProps> = ({
       >
         {/* Capped measure — on a wide desktop the full viewport width makes
             lines too long to scan. */}
-        <div className="mx-auto w-full max-w-3xl">{children}</div>
+        <div className="mx-auto w-full max-w-3xl">
+          <LeaveFullscreenContext.Provider value={onClose}>{children}</LeaveFullscreenContext.Provider>
+        </div>
       </div>
 
       {footer && (

@@ -75,6 +75,10 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
   const [otherActive, setOtherActive] = useState<Map<number, boolean>>(savedDraft.otherActive);
   const [mounted, setMounted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // Fullscreen would cover the group of questions that is on screen instead (fork).
+  if (isFullscreen && !isShown) {
+    setIsFullscreen(false);
+  }
   const answerDraft = isCodexAsync ? answerContext?.answerDraft : undefined;
   const draftKey = answerDraft ? JSON.stringify(answerDraft) : undefined;
   // Apply each saved answer once so a duplicate server update cannot overwrite new edits.
@@ -642,8 +646,7 @@ export const AskUserQuestionPanel: React.FC<PermissionPanelProps> = ({
     </div>
   );
 
-  // Hidden behind another group, it must not cover that one from fullscreen (fork).
-  if (!isFullscreen || !isShown) return panel;
+  if (!isFullscreen) return panel;
 
   return (
     <FullscreenSurface

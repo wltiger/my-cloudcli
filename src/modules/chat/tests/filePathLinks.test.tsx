@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, test, vi } from 'vitest';
 
-import { AskQuestionText } from '@/modules/chat/tools/InteractiveRenderers/AskQuestionText';
+import { AskUserQuestionPanel } from '@/modules/chat/tools/InteractiveRenderers/AskUserQuestionPanel';
+import { PathMenuProvider } from '@/modules/chat/transcript/PathMenu';
 import { Markdown } from '@/modules/chat/transcript/Markdown';
+import { FullscreenSurface } from '@/shared/ui';
 
 /**
  * A file named in a message opens in the editor, whichever way the agent wrote
@@ -105,28 +107,75 @@ test('a path in a quoted block opens the file, not the source of the quote', () 
   assert.equal(onQuoteClick.mock.calls.length, 0);
 });
 
-test('a path in an option of a question is not a control of its own', () => {
-  const onPick = vi.fn();
-  const { container } = render(
-    <button type="button" onClick={onPick}><AskQuestionText text="保留 `server/`，见 [目录](server/)" /></button>,
+const renderQuestion = () => {
+  const onDecision = vi.fn();
+  render(
+    <AskUserQuestionPanel
+      request={{
+        requestId: 'q1',
+        toolName: 'AskUserQuestion',
+        input: {
+          questions: [{
+            question: '先看 [方案](plan.md) 和 `src/foo.ts`',
+            options: [{ label: '左', description: '保留 `server/`，见 [目录](src/)' }, { label: '右' }],
+          }],
+        },
+      }}
+      onDecision={onDecision}
+    />,
   );
-  assert.equal(container.querySelector('a'), null);
-  const code = screen.getByText('server/');
-  assert.equal(code.getAttribute('role'), null);
-  fireEvent.click(code);
-  assert.equal(onPick.mock.calls.length, 1);
-  assert.equal(openDirectory.mock.calls.length, 0);
+  return onDecision;
+};
+
+test('a file named in an option of a question is only text: a click picks the option', () => {
+  const onDecision = renderQuestion();
+  const option = screen.getByText('左').closest('button')!;
+  assert.equal(option.querySelector('a, [role="button"]'), null);
+  for (const text of ['server/', /目录/]) {
+    fireEvent.click(screen.getByText(text));
+  }
+  assert.equal(openDirectory.mock.calls.length + openFileInEditor.mock.calls.length, 0);
+  fireEvent.click(screen.getByRole('button', { name: /Submit/ }));
+  assert.deepEqual(Object.values(onDecision.mock.calls[0][1].updatedInput.answers), ['左']);
 });
 
 test('a file the question itself names opens, and Enter on it does not answer the question', () => {
-  const onPanelKey = vi.fn();
-  render(
-    <div onKeyDown={onPanelKey}><AskQuestionText canOpenFiles text="先看 [方案](plan.md) 和 `src/foo.ts`" /></div>,
-  );
+  const onDecision = renderQuestion();
+  fireEvent.click(screen.getByText('左'));
   fireEvent.click(screen.getByText('方案'));
   const code = screen.getByText('src/foo.ts');
   fireEvent.keyDown(code, { key: 'Enter' });
   fireEvent.keyDown(screen.getByText('方案'), { key: 'Enter' });
   assert.deepEqual(openFileInEditor.mock.calls, [['plan.md', null], ['src/foo.ts', null]]);
-  assert.equal(onPanelKey.mock.calls.length, 0);
+  assert.equal(onDecision.mock.calls.length, 0);
+});
+
+test('a file opened from a fullscreen message leaves fullscreen, except on a phone', () => {
+  const width = window.innerWidth;
+  const onClose = vi.fn();
+  render(<FullscreenSurface open onClose={onClose}><Markdown>{'`src/foo.ts` `docs/`'}</Markdown></FullscreenSurface>);
+  try {
+    fireEvent.click(screen.getByText('src/foo.ts'));
+    assert.equal(onClose.mock.calls.length, 1, 'the editor beside the chat would be behind it');
+    window.innerWidth = 390;
+    fireEvent.click(screen.getByText('src/foo.ts'));
+    assert.equal(onClose.mock.calls.length, 1, 'there the editor opens on top');
+    fireEvent.click(screen.getByText('docs/'));
+    assert.equal(onClose.mock.calls.length, 2, 'the file tree does not');
+  } finally {
+    window.innerWidth = width;
+  }
+});
+
+test('opening from the menu of a path in a fullscreen message leaves it as well', () => {
+  const onClose = vi.fn();
+  render(
+    <PathMenuProvider project={null}>
+      <FullscreenSurface open onClose={onClose}><Markdown>{'`src/foo.ts`'}</Markdown></FullscreenSurface>
+    </PathMenuProvider>,
+  );
+  fireEvent.contextMenu(screen.getByText('src/foo.ts'));
+  fireEvent.click(screen.getAllByRole('menuitem')[0]);
+  assert.equal(onClose.mock.calls.length, 1);
+  assert.deepEqual(openFileInEditor.mock.calls, [['src/foo.ts', null]]);
 });

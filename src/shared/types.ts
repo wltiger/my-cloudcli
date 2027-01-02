@@ -1132,7 +1132,13 @@ export type FileReference = { path: string; line: number | null };
 export type FoundReference = { path: string; type: 'file' | 'directory' } | { path: null; type: null };
 
 /** A path in a chat message whose menu was asked for, and where on the screen (fork). */
-export type PathMenuRequest = { reference: FileReference; x: number; y: number };
+export type PathMenuRequest = {
+  reference: FileReference;
+  x: number;
+  y: number;
+  // Closes the fullscreen surface the path is shown in, if it is in one.
+  leaveFullscreen: (() => void) | null;
+};
 
 // ---------------------------
 
