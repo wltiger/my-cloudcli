@@ -44,6 +44,7 @@ function createStats(directory: boolean, mode: number): FileTreeStats {
     mtime: new Date('2026-01-02T03:04:05.000Z'),
     mode,
     isDirectory: () => directory,
+    isFile: () => !directory,
     isSymbolicLink: () => false,
   };
 }
@@ -331,7 +332,7 @@ test('listProjectFiles shares the entry limit across nested directories', async 
   );
 });
 
-test('readTextFile rejects traversal before invoking the filesystem adapter', async () => {
+test('readTextFile refuses a network path before invoking the filesystem adapter', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const readPaths: string[] = [];
   const fileSystem = createFakeFileSystem({
@@ -343,9 +344,9 @@ test('readTextFile rejects traversal before invoking the filesystem adapter', as
   const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
 
   await assert.rejects(
-    service.readTextFile('project-1', '../secret.txt'),
+    service.readTextFile('project-1', '\\\\host\\share\\secret.txt'),
     (error: unknown) => error instanceof AppError
-      && error.code === 'PATH_OUTSIDE_PROJECT'
+      && error.code === 'NETWORK_PATH_NOT_ALLOWED'
       && error.statusCode === 403,
   );
   assert.deepEqual(readPaths, []);
@@ -354,11 +355,7 @@ test('readTextFile rejects traversal before invoking the filesystem adapter', as
 test('readTextFile reports a directory as a client error, not a 500', async () => {
   const projectRoot = path.resolve('file-tree-test-project');
   const fileSystem = createFakeFileSystem({
-    readTextFile: async () => {
-      const error = new Error('EISDIR: illegal operation on a directory, read');
-      (error as NodeJS.ErrnoException).code = 'EISDIR';
-      throw error;
-    },
+    stat: async () => createStats(true, 0o755),
   });
   const service = createFileTreeService(createDependencies(fileSystem, projectRoot));
 
@@ -506,7 +503,7 @@ test('the temp directory can be browsed and read, but never written to', async (
   }
 });
 
-test('reading through a symlink out of the temp directory is still refused', async () => {
+test('a file behind a symlink out of the temp directory can be read, but never written to', async () => {
   const temporaryDirectory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-tmp-'));
   const projectRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'file-tree-project-'));
   // The link target has to sit under no read-only root. Beside this file is
@@ -518,11 +515,13 @@ test('reading through a symlink out of the temp directory is still refused', asy
   try {
     assert.equal(await resolveReadOnlyRootPath(outsideDirectory), null);
     await fsPromises.writeFile(path.join(outsideDirectory, 'secret.txt'), 'secret', 'utf8');
-    await fsPromises.symlink(outsideDirectory, path.join(temporaryDirectory, 'escape'));
+    await fsPromises.symlink(outsideDirectory, path.join(temporaryDirectory, 'escape'), 'junction');
 
     const service = createRealFileSystemService(projectRoot);
+    const linkedPath = path.join(temporaryDirectory, 'escape', 'secret.txt');
+    assert.equal((await service.readTextFile('project-1', linkedPath)).content, 'secret');
     await assert.rejects(
-      service.readTextFile('project-1', path.join(temporaryDirectory, 'escape', 'secret.txt')),
+      service.saveTextFile('project-1', linkedPath, 'overwritten'),
       (error: unknown) => (error as AppError).code === 'PATH_OUTSIDE_PROJECT',
     );
   } finally {
@@ -546,7 +545,7 @@ test('a file in another folder of the workspace can be read, but never written t
     const reportPath = path.join(siblingDirectory, 'report.md');
     await fsPromises.writeFile(reportPath, 'what the run found', 'utf8');
     await fsPromises.writeFile(path.join(outsideDirectory, 'secret.txt'), 'secret', 'utf8');
-    await fsPromises.symlink(outsideDirectory, path.join(workspaceRoot, 'escape'));
+    await fsPromises.symlink(outsideDirectory, path.join(workspaceRoot, 'escape'), 'junction');
 
     const service = createRealFileSystemService(projectRoot, workspaceRoot);
 
@@ -565,11 +564,9 @@ test('a file in another folder of the workspace can be read, but never written t
     );
     assert.equal(await fsPromises.readFile(reportPath, 'utf8'), 'what the run found');
 
-    // A link inside the workspace does not open what lies outside it.
-    await assert.rejects(
-      service.readTextFile('project-1', path.join(workspaceRoot, 'escape', 'secret.txt')),
-      (error: unknown) => (error as AppError).code === 'PATH_OUTSIDE_PROJECT',
-    );
+    // Reading is not limited to the workspace either, also through a link.
+    const linked = await service.readTextFile('project-1', path.join(workspaceRoot, 'escape', 'secret.txt'));
+    assert.equal(linked.content, 'secret');
   } finally {
     await fsPromises.rm(workspaceRoot, { recursive: true, force: true });
     await fsPromises.rm(outsideDirectory, { recursive: true, force: true });

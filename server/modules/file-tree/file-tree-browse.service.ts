@@ -6,6 +6,7 @@ import {
   includeEntryByFallbackDirectoryNames,
   permissionBitsToRwx,
   readErrorCode,
+  resolveReadablePath,
   type FileTreeEntryFilter,
 } from '@/modules/file-tree/file-tree.service.js';
 import type {
@@ -14,7 +15,7 @@ import type {
   FileTreeSearchCoverage,
   FileTreeServiceDependencies,
 } from '@/shared/types.js';
-import { FORBIDDEN_WORKSPACE_PATHS, normalizeProjectPath } from '@/shared/utils.js';
+import { FORBIDDEN_WORKSPACE_PATHS, isInsideDirectory, normalizeProjectPath } from '@/shared/utils.js';
 
 // The search index holds one short record per entry, so these bound the memory
 // and the disk work a very broad project (a home directory) can cost.
@@ -37,6 +38,8 @@ const DIRECTORY_READ_BATCH = 32;
 const METADATA_READ_BATCH = 64;
 
 type BrowseDependencies = Pick<FileTreeServiceDependencies, 'fileSystem' | 'projects' | 'logger'> & {
+  /** What `~` stands for in a chat message. */
+  homeDirectory: string;
   /** Overridden in tests. */
   maximumIndexedEntries?: number;
   indexWaitMs?: number;
@@ -69,15 +72,6 @@ const toForwardSlashes = (value: string): string => value.replace(/\\/g, '/');
 const baseName = (relativePath: string): string => relativePath.slice(relativePath.lastIndexOf('/') + 1);
 const includeEveryEntry: FileTreeEntryFilter = () => true;
 
-/** Whether `candidatePath` is below `rootPath`; also right when the root is a whole drive or `/`. */
-function isInsideDirectory(rootPath: string, candidatePath: string): boolean {
-  const relativePath = path.relative(rootPath, candidatePath);
-  return relativePath !== ''
-    && relativePath !== '..'
-    && !relativePath.startsWith(`..${path.sep}`)
-    && !path.isAbsolute(relativePath);
-}
-
 function isForbiddenSystemDirectory(directoryPath: string): boolean {
   const normalizedPath = normalizeProjectPath(directoryPath);
   return FORBIDDEN_WORKSPACE_PATHS.some(
@@ -96,17 +90,46 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
   const walkAbandonedMs = dependencies.walkAbandonedMs ?? WALK_ABANDONED_MS;
   const indexSlots = new Map<string, ProjectIndexSlot>();
 
-  async function resolveProjectRoot(projectId: string): Promise<string> {
+  async function readProjectRoot(projectId: string): Promise<string> {
     const projectRoot = await dependencies.projects.getProjectPathById(projectId);
     if (!projectRoot) {
       throw createFileTreeError('Project not found', 404, 'PROJECT_NOT_FOUND');
     }
+    return projectRoot;
+  }
+
+  async function assertProjectRootExists(projectRoot: string): Promise<void> {
     try {
       await fileSystem.access(projectRoot);
     } catch {
       throw createFileTreeError(`Project path not found: ${projectRoot}`, 404, 'PROJECT_PATH_NOT_FOUND');
     }
+  }
+
+  async function resolveProjectRoot(projectId: string): Promise<string> {
+    const projectRoot = await readProjectRoot(projectId);
+    await assertProjectRootExists(projectRoot);
     return projectRoot;
+  }
+
+  /**
+   * The one place a path is made out of what a chat message says. `isExact`
+   * means it was written in full, so only that very path will do: a file that
+   * merely has the same name is a different one.
+   */
+  function readReference(projectRoot: string, reference: string): { target: string; isExact: boolean } {
+    if (/^~([\\/]|$)/.test(reference)) {
+      return { target: path.join(dependencies.homeDirectory, reference.slice(1)), isExact: true };
+    }
+    if (/^[a-z]:[\\/]/i.test(reference)) {
+      return { target: reference, isExact: true };
+    }
+    if (/^[\\/]/.test(reference) && path.isAbsolute(reference)) {
+      // Windows paths start with a drive; `/src/a.ts` there means the project's.
+      const isProjectPath = process.platform === 'win32' && !/^[\\/]{2}/.test(reference);
+      return { target: isProjectPath ? path.join(projectRoot, reference) : reference, isExact: true };
+    }
+    return { target: toForwardSlashes(reference).replace(/^(\.\/)+/, ''), isExact: false };
   }
 
   /** The same rule `listProjectFiles` applies: the root `.gitignore`, else the usual build directories. */
@@ -417,22 +440,26 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
     },
 
     async resolveFileReference({ projectId, reference }) {
-      const projectRoot = await resolveProjectRoot(projectId);
-      const target = toForwardSlashes(reference.trim()).replace(/^(\.\/)+/, '').replace(/^\/+/, '');
-      if (!target) {
-        return { path: null };
+      const notFound = { path: null, type: null };
+      const writtenReference = reference.trim();
+      if (!writtenReference) {
+        return notFound;
       }
 
-      // A path written from the project root needs no search.
-      const exactPath = path.resolve(projectRoot, target);
-      if (isInsideDirectory(projectRoot, exactPath)) {
-        try {
-          if (!(await fileSystem.stat(exactPath)).isDirectory()) {
-            return { path: exactPath };
-          }
-        } catch {
-          // Not there: fall through to a search by the end of the path.
-        }
+      const projectRoot = await readProjectRoot(projectId);
+      const { target, isExact } = readReference(projectRoot, writtenReference);
+      const exactPath = resolveReadablePath(projectRoot, target);
+      if (!isExact) {
+        await assertProjectRootExists(projectRoot);
+      }
+      try {
+        const type = (await fileSystem.stat(exactPath)).isDirectory() ? 'directory' : 'file';
+        return { path: exactPath, type };
+      } catch {
+        // Not there: a partial path can still be the end of one in the project.
+      }
+      if (isExact) {
+        return notFound;
       }
 
       /** The first match that still exists: the index can be older than the last move or delete. */
@@ -459,7 +486,7 @@ export function createFileTreeBrowseService(dependencies: BrowseDependencies): F
       if (!found && index.coverage === 'complete') {
         found = await findFile(index.entries, (relativePath) => baseName(relativePath) === baseName(target));
       }
-      return { path: found };
+      return found ? { path: found, type: 'file' } : notFound;
     },
   };
 }

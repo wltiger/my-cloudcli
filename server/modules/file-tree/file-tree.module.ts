@@ -135,6 +135,7 @@ fileTreeRoutes.use(createFileTreeBrowseRouter(
   createFileTreeBrowseService({
     fileSystem: fileTreeFileSystem,
     projects: fileTreeProjects,
+    homeDirectory: os.homedir(),
     logger: fileTreeLogger,
   }),
   fileTreeLogger,

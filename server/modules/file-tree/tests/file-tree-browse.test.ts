@@ -13,6 +13,18 @@ import type { FileTreeBrowseServices, FileTreeFileSystem, FileTreeStats } from '
 import { AppError } from '@/shared/utils.js';
 
 const PROJECT_ROOT = path.resolve('browse-test-project');
+const HOME_DIRECTORY = path.resolve('browse-test-home');
+const IS_WINDOWS = process.platform === 'win32';
+/** Each way to write a share, a pipe or a device that Windows would go and ask for. */
+const NETWORK_PATHS = [
+  '\\\\host\\share\\a.md',
+  '//host/share/a.md',
+  '/\\host/share/a.md',
+  '\\/host/share/a.md',
+  '\\\\?\\UNC\\host\\share\\a.md',
+  '\\\\.\\pipe\\x',
+  '\\\\?\\C:\\a.md',
+];
 
 /** A folder is an object of its entries, a file is its text. */
 type FakeFolder = { [name: string]: FakeFolder | string };
@@ -23,6 +35,7 @@ function createStats(directory: boolean): FileTreeStats {
     mtime: new Date('2026-01-02T03:04:05.000Z'),
     mode: 0o644,
     isDirectory: () => directory,
+    isFile: () => !directory,
     isSymbolicLink: () => false,
   };
 }
@@ -33,9 +46,22 @@ function createFixture(root: FakeFolder, options: {
   walkAbandonedMs?: number;
   realpath?: (candidatePath: string) => string;
   beforeRead?: (directoryPath: string) => Promise<void>;
+  /** Files and folders outside the project, by absolute path. */
+  outside?: Record<string, FakeFolder | string>;
+  isProjectMissing?: boolean;
 } = {}) {
   const readDirectories: string[] = [];
+  /** Every path the service looked at. */
+  const touchedPaths: string[] = [];
   const find = (candidatePath: string): FakeFolder | string => {
+    touchedPaths.push(candidatePath);
+    const outsideEntry = options.outside?.[candidatePath];
+    if (outsideEntry !== undefined) {
+      return outsideEntry;
+    }
+    if (options.isProjectMissing) {
+      throw Object.assign(new Error(`Missing ${candidatePath}`), { code: 'ENOENT' });
+    }
     let current: FakeFolder | string = root;
     for (const segment of path.relative(PROJECT_ROOT, candidatePath).split(path.sep).filter(Boolean)) {
       const next: FakeFolder | string | undefined = typeof current === 'string' ? undefined : current[segment];
@@ -81,8 +107,10 @@ function createFixture(root: FakeFolder, options: {
 
   return {
     readDirectories,
+    touchedPaths,
     service: createFileTreeBrowseService({
       fileSystem,
+      homeDirectory: HOME_DIRECTORY,
       projects: { getProjectPathById: (projectId) => (projectId === 'project-1' ? PROJECT_ROOT : null) },
       logger: { error: () => undefined },
       maximumIndexedEntries: options.maximumIndexedEntries,
@@ -106,6 +134,10 @@ const list = (service: FileTreeBrowseServices, directoryPath: string | null = nu
 
 const search = (service: FileTreeBrowseServices, query: string, match: 'name' | 'path' = 'name', limit = 50) => (
   service.searchFiles({ projectId: 'project-1', query, match, limit })
+);
+
+const resolveReference = (service: FileTreeBrowseServices, reference: string) => (
+  service.resolveFileReference({ projectId: 'project-1', reference })
 );
 
 const hasCode = (code: string) => (error: unknown) => error instanceof AppError && error.code === code;
@@ -355,6 +387,75 @@ test('resolveFileReference never settles for a deleted file or for a partial pro
   assert.equal(await resolve(capped.service, 'utils/foo.ts'), null);
 });
 
+test('resolveFileReference takes an absolute path as it is, never a file that only has its name', async () => {
+  const reportPath = path.resolve('elsewhere', 'report.md');
+  const { service, readDirectories } = createFixture({ 'report.md': '', 'gone.md': '' }, {
+    outside: { [reportPath]: '', [path.dirname(reportPath)]: {} },
+  });
+
+  assert.deepEqual(await resolveReference(service, reportPath), { path: reportPath, type: 'file' });
+  assert.deepEqual(await resolveReference(service, ` ${reportPath.replaceAll(path.sep, '/')} `), {
+    path: reportPath, type: 'file',
+  });
+  assert.deepEqual(await resolveReference(service, `${path.dirname(reportPath)}/`), {
+    path: path.dirname(reportPath), type: 'directory',
+  });
+  assert.deepEqual(await resolveReference(service, path.resolve('elsewhere', 'gone.md')), { path: null, type: null });
+  assert.deepEqual(await resolveReference(service, 'Q:/nowhere/gone.md'), { path: null, type: null });
+  assert.deepEqual(readDirectories, []);
+});
+
+test('resolveFileReference opens an absolute path after the project folder is gone', async () => {
+  const reportPath = path.resolve('elsewhere', 'report.md');
+  const { service } = createFixture({}, { outside: { [reportPath]: '' }, isProjectMissing: true });
+
+  assert.deepEqual(await resolveReference(service, reportPath), { path: reportPath, type: 'file' });
+  await assert.rejects(resolveReference(service, 'report.md'), hasCode('PROJECT_PATH_NOT_FOUND'));
+});
+
+test('resolveFileReference reads ~ as the home directory', async () => {
+  const notesPath = path.join(HOME_DIRECTORY, '.claude', 'CLAUDE.md');
+  const { service } = createFixture({ 'CLAUDE.md': '', '~': {} }, {
+    outside: { [notesPath]: '', [HOME_DIRECTORY]: {} },
+  });
+
+  assert.deepEqual(await resolveReference(service, '~/.claude/CLAUDE.md'), { path: notesPath, type: 'file' });
+  assert.deepEqual(await resolveReference(service, '~'), { path: HOME_DIRECTORY, type: 'directory' });
+  assert.deepEqual(await resolveReference(service, '~/.codex/CLAUDE.md'), { path: null, type: null });
+});
+
+test('resolveFileReference reads a leading slash as the project root on Windows', { skip: !IS_WINDOWS }, async () => {
+  const { service } = createFixture({ 'bar.ts': '', src: { 'foo.ts': '' } });
+
+  assert.deepEqual(await resolveReference(service, '/src/foo.ts'), {
+    path: path.join(PROJECT_ROOT, 'src', 'foo.ts'), type: 'file',
+  });
+  assert.deepEqual(await resolveReference(service, '/src/bar.ts'), { path: null, type: null });
+});
+
+test('resolveFileReference finds folders, and files next to the project', async () => {
+  const siblingPath = path.resolve(PROJECT_ROOT, '..', 'shots', 'a.png');
+  const { service } = createFixture({ docs: { agents: {} }, 'a.png': '' }, { outside: { [siblingPath]: '' } });
+
+  assert.deepEqual(await resolveReference(service, 'docs/agents/'), {
+    path: path.join(PROJECT_ROOT, 'docs', 'agents'), type: 'directory',
+  });
+  assert.deepEqual(await resolveReference(service, 'docs'), { path: path.join(PROJECT_ROOT, 'docs'), type: 'directory' });
+  assert.deepEqual(await resolveReference(service, '../shots/a.png'), { path: siblingPath, type: 'file' });
+  assert.deepEqual(await resolveReference(service, '../gone/a.png'), {
+    path: path.join(PROJECT_ROOT, 'a.png'), type: 'file',
+  });
+});
+
+test('resolveFileReference refuses a network path without looking at it', async () => {
+  const { service, touchedPaths } = createFixture({ 'a.md': '' });
+
+  for (const reference of NETWORK_PATHS) {
+    await assert.rejects(resolveReference(service, reference), hasCode('NETWORK_PATH_NOT_ALLOWED'), reference);
+  }
+  assert.deepEqual(touchedPaths, []);
+});
+
 test('browse routes parse the query and map service errors', async () => {
   const calls: unknown[] = [];
   const app = express();
@@ -369,7 +470,7 @@ test('browse routes parse the query and map service errors', async () => {
     },
     resolveFileReference: async (input) => {
       calls.push(input);
-      return { path: null };
+      return { path: null, type: null };
     },
   }, { error: () => undefined }));
   const server = app.listen(0, '127.0.0.1');

@@ -12,8 +12,9 @@ import type {
 import {
   AppError,
   FORBIDDEN_WORKSPACE_PATHS,
+  isInsideDirectory,
+  isNetworkPath,
   normalizeProjectPath,
-  resolvePathUnderRoots,
 } from '@/shared/utils.js';
 
 const HARD_EXCLUDED_DIRECTORY_NAMES = new Set([
@@ -94,13 +95,29 @@ function validateFilename(name: string): void {
 }
 
 function resolvePathInsideProject(projectRoot: string, targetPath: string): string {
-  const resolvedPath = path.isAbsolute(targetPath)
-    ? path.resolve(targetPath)
-    : path.resolve(projectRoot, targetPath);
-  const normalizedProjectRoot = path.resolve(projectRoot) + path.sep;
-
-  if (!resolvedPath.startsWith(normalizedProjectRoot)) {
+  const resolvedPath = path.resolve(projectRoot, targetPath);
+  if (!isInsideDirectory(projectRoot, resolvedPath)) {
     throw createFileTreeError('Path must be under project root', 403, 'PATH_OUTSIDE_PROJECT');
+  }
+
+  return resolvedPath;
+}
+
+/**
+ * Resolves a path the viewer may look at: any file on this machine, because an
+ * agent's message points at files outside the project too. The writing endpoints
+ * keep using `resolvePathInsideProject`, so nothing out there can be changed.
+ *
+ * A network path is refused before any filesystem call, unless the project
+ * itself is on that share. Also used by the File Tree browse service.
+ */
+export function resolveReadablePath(projectRoot: string, targetPath: string): string {
+  const resolvedPath = path.resolve(projectRoot, targetPath);
+  if (
+    (isNetworkPath(targetPath) || isNetworkPath(resolvedPath))
+    && !isInsideDirectory(projectRoot, resolvedPath)
+  ) {
+    throw createFileTreeError('Files on a network path cannot be opened', 403, 'NETWORK_PATH_NOT_ALLOWED');
   }
 
   return resolvedPath;
@@ -343,35 +360,15 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
     return validation.resolvedPath || targetPath;
   }
 
-  /**
-   * Resolves a path the viewer is allowed to read.
-   *
-   * A file reference in a transcript is normally inside the project, but a
-   * background command's log lives in the system temp directory and a
-   * background agent's output file is a link from there into the Claude
-   * projects directory, and the transcript quotes those paths verbatim. Those
-   * resolve through the read-only root policy instead of the project root.
-   *
-   * The agent may also point at a file in another folder of the workspace, the
-   * same tree `browseWorkspace` lists, so anything under the workspace root is
-   * readable too. Symlinks are resolved before that comparison. The writing
-   * endpoints keep using `resolvePathInsideProject` alone, so nothing outside
-   * the project can be changed.
-   */
-  async function resolveReadablePath(projectRoot: string, targetPath: string): Promise<string> {
-    if (path.isAbsolute(targetPath)) {
-      const readOnlyPath = await dependencies.workspace.resolveReadOnlyRootPath(targetPath);
-      if (readOnlyPath) {
-        return readOnlyPath;
-      }
-
-      const workspacePath = await resolvePathUnderRoots(targetPath, [dependencies.workspace.rootPath]);
-      if (workspacePath) {
-        return workspacePath;
-      }
+  /** Refuses a folder, and a pipe or device: reading one of those never ends. */
+  async function assertRegularFile(filePath: string): Promise<void> {
+    const stats = await fileSystem.stat(filePath);
+    if (stats.isDirectory()) {
+      throw createFileTreeError('Path is a directory, not a file', 400, 'EISDIR');
     }
-
-    return resolvePathInsideProject(projectRoot, targetPath);
+    if (!stats.isFile()) {
+      throw createFileTreeError('Path is not a regular file', 400, 'NOT_A_REGULAR_FILE');
+    }
   }
 
   async function cleanupTemporaryFiles(files: FileTreeUploadedFile[]): Promise<void> {
@@ -467,25 +464,28 @@ export function createFileTreeService(dependencies: FileTreeServiceDependencies)
 
     async readTextFile(projectId, filePath) {
       const projectRoot = await resolveProjectRoot(projectId);
-      const resolvedPath = await resolveReadablePath(projectRoot, filePath);
+      const resolvedPath = resolveReadablePath(projectRoot, filePath);
       try {
+        await assertRegularFile(resolvedPath);
         const content = await fileSystem.readTextFile(resolvedPath);
         return { content, path: resolvedPath };
       } catch (error) {
         mapFileSystemError(error, {
           ENOENT: { message: 'File not found', statusCode: 404 },
           EACCES: { message: 'Permission denied', statusCode: 403 },
-          EISDIR: { message: 'Path is a directory, not a file', statusCode: 400 },
+          // What Windows answers for a file of the system.
+          EPERM: { message: 'Permission denied', statusCode: 403 },
         });
       }
     },
 
     async openFile(projectId, filePath) {
       const projectRoot = await resolveProjectRoot(projectId);
-      const resolvedPath = await resolveReadablePath(projectRoot, filePath);
+      const resolvedPath = resolveReadablePath(projectRoot, filePath);
       try {
-        await fileSystem.access(resolvedPath);
-      } catch {
+        await assertRegularFile(resolvedPath);
+      } catch (error) {
+        if (error instanceof AppError) throw error;
         throw createFileTreeError('File not found', 404, 'FILE_NOT_FOUND');
       }
 

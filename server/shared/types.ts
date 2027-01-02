@@ -1792,6 +1792,8 @@ export type FileTreeStats = {
   mtime: Date;
   mode: number;
   isDirectory(): boolean;
+  /** False for a folder and for what has no end to read: a pipe, a device. */
+  isFile(): boolean;
   isSymbolicLink(): boolean;
 };
 
@@ -1984,8 +1986,14 @@ export type FileTreeBrowseServices = {
     hasMore: boolean;
     coverage: FileTreeSearchCoverage;
   }>;
-  /** The file a chat message meant by a full, partial or bare file name, or `null`. */
-  resolveFileReference(input: { projectId: string; reference: string }): Promise<{ path: string | null }>;
+  /**
+   * The file or folder a chat message meant, anywhere on this machine, as an
+   * absolute path in the form this system writes it. Both fields are `null`
+   * when nothing was found.
+   */
+  resolveFileReference(input: { projectId: string; reference: string }): Promise<
+    { path: string; type: FileTreeNode['type'] } | { path: null; type: null }
+  >;
 };
 
 // ---------------------------

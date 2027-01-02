@@ -381,6 +381,35 @@ export function resolveReadOnlyRootPath(targetPath: string): Promise<string | nu
   return resolvePathUnderRoots(targetPath, READ_ONLY_ROOTS);
 }
 
+/**
+ * Whether `candidatePath` is below `rootPath`, the root itself excluded.
+ *
+ * Compares the way the running system does, so letter case does not matter on
+ * Windows, and a root that is a whole drive or `/` works too. Both paths must
+ * be absolute; links are not followed. Used by the File Tree services to keep
+ * listing and writing inside the project.
+ */
+export function isInsideDirectory(rootPath: string, candidatePath: string): boolean {
+  const relativePath = path.relative(rootPath, candidatePath);
+  return relativePath !== ''
+    && relativePath !== '..'
+    && !relativePath.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(relativePath);
+}
+
+/**
+ * Whether a path is written as a network share or a Windows device: two
+ * separators of either kind at the start (`\\host\share`, `//host/share`,
+ * `\\?\...`, `\\.\pipe\...`).
+ *
+ * Only looking at such a path makes Windows sign in to that host, so the File
+ * Tree services refuse one from a chat message before any filesystem call. A
+ * share that is mapped to a drive letter cannot be told from its name.
+ */
+export function isNetworkPath(candidatePath: string): boolean {
+  return /^[\\/]{2}/.test(candidatePath);
+}
+
 function stripWindowsLongPathPrefix(inputPath: string): string {
   if (inputPath.startsWith('\\\\?\\UNC\\')) {
     return `\\\\${inputPath.slice('\\\\?\\UNC\\'.length)}`;
